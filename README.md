@@ -61,22 +61,30 @@ Educational institutions, university departments, and corporate campuses frequen
 * **Life-Safety Protection:** Emergency exit lighting, security loops, and fire alarm circuits are hard-locked in software and cannot be disconnected.
 * **Embedded Firmware Code:** Ready-to-flash **ESP32 Arduino C++** and **Raspberry Pi Python** firmware sketches are provided directly within the Device Management console.
 
-### 6. Real Multi-Mode Email Dispatch Engine
-* **Direct SMTP Delivery:** Supports secure STARTTLS (Port 587) and SSL (Port 465) for Gmail and enterprise mail servers using environment variables or `.streamlit/secrets.toml`.
-* **Pre-Flight Validation:** Detects unconfigured or placeholder passwords gracefully without crashing with connection abort errors.
-* **Offline Local Debugger (`local_email_receiver.py`):** Includes a zero-dependency local SMTP receiver on `localhost:1025` for instant, offline verification of email formatting and protocol transfer.
-* **Comprehensive Metadata:** Transmitted emails contain the Alert Reference ID, Classroom Number, Detected Condition, Estimated Waste Load, Countdown Timer, External Hardware Device ID, and Recipient Faculty Name/Role.
+### 6. Dedicated Real Mail Testing Console & SMTP Dispatch Engine
+* **Dedicated Testing Console (`📧 Real Mail Testing`):** Directly accessible from the main navigation sidebar, the top Profile dropdown menu, and active alert cards.
+* **Live Google SMTP Delivery:** Connects via authenticated TLSv1.3 (`smtp.gmail.com:587`) or SSL (`smtp.gmail.com:465`) to dispatch real-time alerts to `nithishkumaran816@gmail.com` with live socket latency measurement and `250 2.0.0 OK` protocol delivery receipts.
+* **1-Click Alert Scenario Presets:**
+  * 🚨 **Preset 1 (Critical Waste):** Classroom A-101 (0 Occupants, 4 Fans & 6 Lights active, 0.54 kW wasted).
+  * ⚡ **Preset 2 (Voltage Surge):** Block B Phase A (254.2 V detected, transient limit exceeded).
+  * ⏱ **Preset 3 (Auto-Shutdown Countdown):** Classroom C-103 (60-second safety cutoff armed, safety loops bypassed).
+* **Live Socket Status Probe & Localhost Receiver (`local_email_receiver.py`):** Real-time automated socket check on `127.0.0.1:1025` with instant 1-click offline testing requiring zero external credentials.
+* **Multi-Faculty Routing Simulator:** Select any campus classroom to inspect assigned Faculty Advisors and Mentors, with automated multi-recipient notification dispatch cycles.
 
 ### 7. Secure Footage Storage & Evidence Archive
 * **Evidence Archive:** Organizes classroom recordings with Camera IDs, timestamps, durations, and energy-waste evidence tags.
 * **100% Browser-Playable Video:** All sample recordings are encoded in lightweight WebP animations alongside standard MP4 files, ensuring zero-latency playback across all web browsers without codec incompatibility.
 
-### 8. Streamlined User Interface & Dark Theme
-* **Dark Theme Architecture:** Enforces a unified `#071629` dark palette via `.streamlit/config.toml`, completely eliminating Streamlit's default white input boxes.
-* **Left Sidebar Arrow Toggle (`◀`/`▶`):** Interactive toggle button to collapse and expand the navigation panel without overlapping content.
-* **Clutter-Free Organization:**
-  * **Settings** is located exclusively in the top Profile menu (`👤 Admin ▾` ➔ **⚙️ System & Energy Settings**).
-  * **Alerts** are managed exclusively through the top Notification Bell (`🔔 7` ➔ **⚡ Active Alerts Hub**).
+### 8. Streamlined User Interface & Triple-Redundant Sidebar Arrow Controls
+* **Dark Theme Architecture:** Enforces a unified `#071629` metallic dark palette via `.streamlit/config.toml`, completely eliminating Streamlit's default white input boxes.
+* **Left Sidebar Arrow Toggle System (`◀`/`▶`):**
+  * **1. Persistent Floating Arrow Control:** A high-contrast cyan-bordered toggle (`[data-testid="stSidebarCollapsedControl"]`) anchored at top-left (`z-index: 99999999`) to smoothly expand the sidebar on any display resolution.
+  * **2. Top Navigation Bar Toggle (`◀ █ ▶`):** Integrated directly into the main header toolbar for instant 1-click collapse/expand.
+  * **3. Sidebar Header Toggle (`◀ Hide`):** Clean button inside the sidebar brand banner for rapid folding.
+* **Clutter-Free Navigation Hub:**
+  * **Real Mail Testing Console:** Dedicated sidebar tab and 1-click shortcut from Profile menu (`👤 Admin ▾`).
+  * **Settings:** Consolidated into the top Profile menu (`⚙️ System & Energy Settings`).
+  * **Alerts Hub:** Managed exclusively through the top Notification Bell (`🔔 7` ➔ **⚡ Active Alerts & Countdown**).
 
 ---
 

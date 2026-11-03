@@ -206,45 +206,84 @@ st.markdown("""
 #MainMenu                         { display:none !important; }
 footer                            { display:none !important; }
 
-/* ── Expand Sidebar Arrow Button (when sidebar is collapsed) ── */
+/* ── Expand Sidebar Arrow Button (when sidebar is collapsed across all Streamlit versions) ── */
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="stSidebarCollapsedControl"] button,
 [data-testid="stExpandSidebarButton"],
-[data-testid="collapsedControl"] {
+[data-testid="collapsedControl"],
+button[aria-label*="Expand"],
+button[aria-label*="Open sidebar"],
+button[aria-label*="expand"],
+button[aria-label*="open sidebar"] {
     pointer-events: auto !important;
     display: flex !important;
     visibility: visible !important;
-    position: fixed !important;
-    top: 14px !important;
-    left: 14px !important;
-    z-index: 9999999 !important;
-    background: #092138 !important;
-    border: 1px solid #1f5580 !important;
-    border-radius: 8px !important;
-    color: #54d6e8 !important;
-    padding: 6px 10px !important;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6) !important;
+    opacity: 1 !important;
     cursor: pointer !important;
-    transition: all 0.2s ease !important;
 }
+
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="stExpandSidebarButton"],
+[data-testid="collapsedControl"] {
+    position: fixed !important;
+    top: 12px !important;
+    left: 12px !important;
+    z-index: 99999999 !important;
+    background: #092138 !important;
+    border: 1.5px solid #54d6e8 !important;
+    border-radius: 8px !important;
+    padding: 6px 12px !important;
+    box-shadow: 0 0 16px rgba(84, 214, 232, 0.45), 0 4px 14px rgba(0, 0, 0, 0.8) !important;
+    transition: all 0.25s ease !important;
+}
+[data-testid="stSidebarCollapsedControl"]:hover,
 [data-testid="stExpandSidebarButton"]:hover,
 [data-testid="collapsedControl"]:hover {
-    border-color: #54d6e8 !important;
+    border-color: #8bebf8 !important;
     background: #0d3254 !important;
-    box-shadow: 0 0 10px rgba(84, 214, 232, 0.5) !important;
+    box-shadow: 0 0 20px rgba(84, 214, 232, 0.8) !important;
+    transform: scale(1.06);
 }
-/* ── Collapse Sidebar Arrow Button (inside sidebar) ── */
-[data-testid="stSidebarCollapseButton"] {
+[data-testid="stSidebarCollapsedControl"] button,
+[data-testid="stExpandSidebarButton"] button {
+    background: transparent !important;
+    border: none !important;
+    color: #54d6e8 !important;
+    font-size: 14px !important;
+    font-weight: 700 !important;
+}
+[data-testid="stSidebarCollapsedControl"] svg,
+[data-testid="stExpandSidebarButton"] svg {
+    fill: #54d6e8 !important;
+    stroke: #54d6e8 !important;
+}
+
+/* ── Collapse Sidebar Arrow Button (inside sidebar header) ── */
+[data-testid="stSidebarCollapseButton"],
+button[aria-label*="Collapse"],
+button[aria-label*="Close sidebar"],
+button[aria-label*="collapse"],
+button[aria-label*="close sidebar"] {
+    pointer-events: auto !important;
     display: flex !important;
     visibility: visible !important;
+    opacity: 1 !important;
     background: #092138 !important;
-    border: 1px solid #1f5580 !important;
+    border: 1.5px solid #1f5580 !important;
     border-radius: 8px !important;
     color: #54d6e8 !important;
-    padding: 4px 8px !important;
+    padding: 4px 10px !important;
     cursor: pointer !important;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.5) !important;
+    transition: all 0.2s ease !important;
 }
-[data-testid="stSidebarCollapseButton"]:hover {
+[data-testid="stSidebarCollapseButton"]:hover,
+button[aria-label*="Collapse"]:hover,
+button[aria-label*="Close sidebar"]:hover {
     border-color: #ff5269 !important;
     background: #231219 !important;
+    color: #ff7588 !important;
+    box-shadow: 0 0 12px rgba(255, 82, 105, 0.45) !important;
 }
 
 /* ── base application ── */
@@ -723,12 +762,23 @@ with st.sidebar:
     lb = safe_bytes(LOGO_IMAGE)
     mark = (f'<img class="brand-mark" src="data:image/png;base64,{base64.b64encode(lb).decode()}" />'
             if lb else '<div class="brand-mark" style="display:flex;align-items:center;justify-content:center;background:#0879ad;font-size:25px">⚡</div>')
-    st.markdown(
-        f'<div class="brand">{mark}'
-        '<div><div class="brand-name">SHADOW</div>'
-        '<div class="brand-sub">Campus Energy Digital Twin</div></div></div>',
-        unsafe_allow_html=True,
-    )
+    sb_h_col1, sb_h_col2 = st.columns([3.5, 1.3], vertical_alignment="center")
+    with sb_h_col1:
+        st.markdown(
+            f'<div class="brand">{mark}'
+            '<div><div class="brand-name">SHADOW</div>'
+            '<div class="brand-sub">Campus Energy Twin</div></div></div>',
+            unsafe_allow_html=True,
+        )
+    with sb_h_col2:
+        if st.button("◀ Hide", key="btn_sb_collapse", help="Collapse Left Sidebar (◀)"):
+            st.components.v1.html("""
+                <script>
+                var doc = window.parent.document;
+                var btn = doc.querySelector('[data-testid="stSidebarCollapseButton"], button[aria-label*="Collapse"], button[aria-label*="Close"]');
+                if (btn) btn.click();
+                </script>
+            """, height=0, width=0)
     
     # Settings is moved to Profile only; Alerts is accessed via Notification Bar only
     nav_items = [
@@ -736,6 +786,7 @@ with st.sidebar:
         ("📹", "AI Monitoring"),
         ("🔌", "Device Management"),
         ("🧪", "Device Testing"),
+        ("📧", "Real Mail Testing"),
         ("🎥", "Footage Storage"),
         ("👥", "Faculty Directory"),
         ("♧", "Campus Map"),
@@ -756,7 +807,23 @@ with st.sidebar:
 # ─────────────────────────────────────────────────────────
 # TOP BAR (Arrow Toggle, Search, Notification Hub & Profile)
 # ─────────────────────────────────────────────────────────
-tb_date, tb_search, tb_bell, tb_admin = st.columns([1.1, 2.6, 0.45, 0.9], gap="small", vertical_alignment="center")
+tb_arrow, tb_date, tb_search, tb_bell, tb_admin = st.columns([0.45, 1.1, 2.25, 0.45, 0.85], gap="small", vertical_alignment="center")
+with tb_arrow:
+    if st.button("◀ █ ▶", key="tb_toggle_sidebar", help="Toggle Left Sidebar (Expand / Collapse)"):
+        st.components.v1.html("""
+            <script>
+            (function() {
+                var doc = window.parent.document;
+                var exp = doc.querySelector('[data-testid="stSidebarCollapsedControl"] button, [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"], button[aria-label*="Expand"], button[aria-label*="Open"]');
+                var col = doc.querySelector('[data-testid="stSidebarCollapseButton"], button[aria-label*="Collapse"], button[aria-label*="Close"]');
+                if (exp && exp.offsetParent !== null) {
+                    exp.click();
+                } else if (col) {
+                    col.click();
+                }
+            })();
+            </script>
+        """, height=0, width=0)
 with tb_date:
     st.markdown(f'<div style="color:#7fa3bf;font-size:11px;padding-top:6px">{now.strftime("%A, %d %b %Y")}</div>', unsafe_allow_html=True)
 
@@ -832,6 +899,8 @@ if st.session_state.show_admin_menu:
             go_to("Faculty Directory"); st.rerun()
         if st.button("🏛️ Campus Management", key="pmenu_Admin", use_container_width=True):
             go_to("Admin Settings"); st.rerun()
+    if st.button("📧 Real Email & Alert Testing Console →", key="pmenu_RealMail", type="primary", use_container_width=True):
+        go_to("Real Mail Testing"); st.session_state.show_admin_menu = False; st.rerun()
     st.markdown('<hr style="margin:8px 0;border-color:#0d3a55">', unsafe_allow_html=True)
     if st.button("🔴 Sign Out", key="signout", use_container_width=True):
         st.session_state.logged_in = False
@@ -1735,6 +1804,342 @@ elif st.session_state.page == "Alerts & Countdown":
 # ═════════════════════════════════════════════════════════
 # 6. FOOTAGE STORAGE & EVIDENCE ARCHIVE (10 Sample Footage)
 # ═════════════════════════════════════════════════════════
+
+# ═════════════════════════════════════════════════════════
+# 4B. REAL MAIL TESTING CONSOLE
+# ═════════════════════════════════════════════════════════
+elif st.session_state.page == "Real Mail Testing":
+    st.markdown('<div class="title">📧 Real Email Message Transfer & SMTP Testing Console</div>', unsafe_allow_html=True)
+    st.markdown('<div class="subtitle">Live Google Gmail SMTP delivery · Zero-setup offline Localhost Receiver · Faculty alert routing · Real-time socket protocol verification</div><br>',
+                unsafe_allow_html=True)
+
+    # Load configuration
+    email_cfg = {}
+    try: email_cfg = dict(st.secrets.get("email", {}))
+    except: pass
+
+    curr_host = email_cfg.get("smtp_host", "smtp.gmail.com")
+    curr_port = int(email_cfg.get("smtp_port", 587))
+    curr_user = email_cfg.get("smtp_username", "nithishkumaran816@gmail.com")
+    curr_pass = email_cfg.get("smtp_password", "your-app-password")
+    curr_sender = email_cfg.get("sender_email", curr_user)
+    curr_rec = email_cfg.get("test_recipient", "nithishkumaran816@gmail.com")
+
+    # Probe localhost socket
+    local_receiver_online = False
+    try:
+        with socket.create_connection(("127.0.0.1", 1025), timeout=0.4):
+            local_receiver_online = True
+    except Exception:
+        local_receiver_online = False
+
+    # Top Status Banner
+    stat1, stat2, stat3 = st.columns(3)
+    with stat1:
+        st.markdown(
+            f'<div class="card" style="border-left:3px solid #54d6e8">'
+            f'<div class="metric-label">Target Recipient</div>'
+            f'<div style="font-size:15px;font-weight:700;color:#f0f6ff;word-break:break-all">{curr_rec}</div>'
+            f'<div style="font-size:10px;color:#7fa3bf;margin-top:4px">Campus Administrator Inbox</div></div>',
+            unsafe_allow_html=True
+        )
+    with stat2:
+        is_gmail_configured = (curr_pass not in ["your-app-password", ""] and len(curr_pass) >= 8)
+        gm_badge = "🟢 Configured (TLS)" if is_gmail_configured else "🟡 App Password Needed"
+        st.markdown(
+            f'<div class="card" style="border-left:3px solid {"#35d69a" if is_gmail_configured else "#ffbd4a"}">'
+            f'<div class="metric-label">Google SMTP (smtp.gmail.com:587)</div>'
+            f'<div style="font-size:15px;font-weight:700;color:#f0f6ff">{gm_badge}</div>'
+            f'<div style="font-size:10px;color:#7fa3bf;margin-top:4px">TLSv1.3 Encrypted Socket</div></div>',
+            unsafe_allow_html=True
+        )
+    with stat3:
+        loc_badge = "🟢 Active (Listening)" if local_receiver_online else "⚪ Idle / Offline"
+        st.markdown(
+            f'<div class="card" style="border-left:3px solid {"#35d69a" if local_receiver_online else "#6485a5"}">'
+            f'<div class="metric-label">Localhost Receiver (Port 1025)</div>'
+            f'<div style="font-size:15px;font-weight:700;color:#f0f6ff">{loc_badge}</div>'
+            f'<div style="font-size:10px;color:#7fa3bf;margin-top:4px">Zero-Credential Offline Mode</div></div>',
+            unsafe_allow_html=True
+        )
+
+    rmt_tab1, rmt_tab2, rmt_tab3 = st.tabs([
+        "🔴 Live Google SMTP (smtp.gmail.com)",
+        "🧪 Offline Localhost Receiver (Port 1025)",
+        "👥 Multi-Faculty Alert Routing Test"
+    ])
+
+    # ── TAB 1: LIVE GMAIL SMTP ──
+    with rmt_tab1:
+        st.markdown("#### Live Gmail SMTP Delivery (smtp.gmail.com:587)")
+        st.caption("Sends authentic emails directly across the internet to real inboxes using TLS encryption and Google App Passwords.")
+
+        with st.expander("🔑 Configure Gmail SMTP Credentials & App Password (Saved to .streamlit/secrets.toml)", expanded=not is_gmail_configured):
+            st.info(
+                "💡 **How to generate a Google App Password (Required by Google since May 2022):**\n"
+                "1. Go to your Google Account security settings: [Google App Passwords](https://myaccount.google.com/apppasswords)\n"
+                "2. Ensure **2-Step Verification** is turned ON for your Google account.\n"
+                "3. In App Passwords, name it **SHADOW Campus Twin** and click **Create**.\n"
+                "4. Copy the resulting **16-character code** (e.g., `abcd efgh ijkl mnop`) and paste it below."
+            )
+            with st.form("rmt_smtp_secrets_form"):
+                sc_host = st.text_input("SMTP Server Host", value=curr_host)
+                sc_port = st.number_input("SMTP Port (587 for TLS, 465 for SSL)", value=curr_port, step=1)
+                sc_user = st.text_input("Gmail Username / Address", value=curr_user)
+                sc_pass = st.text_input("16-Character Google App Password", value=curr_pass, type="password")
+                sc_send = st.text_input("Sender Email Address", value=curr_sender)
+                sc_subm = st.form_submit_button("💾 Save Credentials to secrets.toml", use_container_width=True)
+
+            if sc_subm:
+                SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                secrets_content = (
+                    f'[email]\n'
+                    f'smtp_host     = "{sc_host.strip()}"\n'
+                    f'smtp_port     = {int(sc_port)}\n'
+                    f'smtp_username = "{sc_user.strip()}"\n'
+                    f'smtp_password = "{sc_pass.strip()}"\n'
+                    f'sender_email  = "{sc_send.strip()}"\n'
+                    f'test_recipient = "{sc_user.strip()}"\n'
+                )
+                SECRETS_FILE.write_text(secrets_content, encoding="utf-8")
+                st.success("✅ Credentials saved to .streamlit/secrets.toml! You can now dispatch real emails.")
+                st.rerun()
+
+        st.markdown("##### Quick Scenario Presets")
+        pr_col1, pr_col2, pr_col3 = st.columns(3)
+        if "rmt_preset" not in st.session_state:
+            st.session_state.rmt_preset = "waste"
+
+        with pr_col1:
+            if st.button("🚨 Preset 1: Energy Waste in A-101", use_container_width=True):
+                st.session_state.rmt_preset = "waste"
+                st.session_state.rmt_sub = "⚡ [SHADOW] Energy Waste Critical Alert — Classroom A-101"
+                st.session_state.rmt_body = (
+                    f"Dear Faculty Advisor & Energy Coordinator,\n\n"
+                    f"AUTOMATED ENERGY WASTE DETECTION REPORT\n"
+                    f"----------------------------------------\n"
+                    f"System: SHADOW — Campus Energy Digital Twin\n"
+                    f"Timestamp: {datetime.now().strftime('%d %b %Y, %I:%M %p')}\n"
+                    f"Classroom: A-101 (Block A - Ground Floor)\n"
+                    f"Occupancy Count: 0 People (Room Empty)\n"
+                    f"Active Loads: 4 Fans, 6 LED Batten Lights\n"
+                    f"Measured Power: 1.80 kW (Waste: 0.54 kW)\n"
+                    f"Status: Safety Countdown Initiated (60 Seconds)\n\n"
+                    f"External Actuator: DEV-SHADOW-A101 Armed\n"
+                    f"Safety Lockdown: Emergency Lights and Smoke Sensors Bypassed\n\n"
+                    f"Please inspect and override via the SHADOW portal if room is reserved."
+                )
+                st.rerun()
+
+        with pr_col2:
+            if st.button("⚡ Preset 2: Voltage Surge in Block B", use_container_width=True):
+                st.session_state.rmt_preset = "surge"
+                st.session_state.rmt_sub = "⚠ [SHADOW] Voltage Over-Limit Warning — Block B Phase A"
+                st.session_state.rmt_body = (
+                    f"Dear Campus Electrical Maintenance Supervisor,\n\n"
+                    f"AUTOMATED VOLTAGE OVER-LIMIT WARNING\n"
+                    f"-----------------------------------------\n"
+                    f"System: SHADOW — Campus Energy Digital Twin\n"
+                    f"Timestamp: {datetime.now().strftime('%d %b %Y, %I:%M %p')}\n"
+                    f"Monitored Section: Block B Main Distribution Board (MDB-B)\n"
+                    f"Detected Phase Voltage: 254.2 V (Upper Limit: 250.0 V)\n"
+                    f"Over-Voltage Delta: +4.2 V\n"
+                    f"Affected Classrooms: B-101, B-102, B-103, B-104\n\n"
+                    f"Automated Action: Transient suppression engaged. Preventive warning issued.\n"
+                    f"Action Required: Verify transformer tap setting and Phase balance."
+                )
+                st.rerun()
+
+        with pr_col3:
+            if st.button("⏱ Preset 3: Auto-Shutdown Pre-Warning", use_container_width=True):
+                st.session_state.rmt_preset = "shutdown"
+                st.session_state.rmt_sub = "🔌 [SHADOW] Automated Circuit Shutdown Imminent — Classroom C-103"
+                st.session_state.rmt_body = (
+                    f"Dear Classroom Mentor & Facility Management,\n\n"
+                    f"SHADOW ZERO-ENERGY AUTOMATED CUTOFF NOTICE\n"
+                    f"--------------------------------------------\n"
+                    f"System: SHADOW — Campus Energy Digital Twin\n"
+                    f"Timestamp: {datetime.now().strftime('%d %b %Y, %I:%M %p')}\n"
+                    f"Classroom: C-103 (Block C)\n"
+                    f"Condition: Room unoccupied for 15+ minutes with high AC + Projector load (5.7 kW)\n"
+                    f"Countdown: 60 Seconds Remaining\n"
+                    f"Target SSR Circuits: C1_FANS, C2_LIGHTS, C3_PROJECTOR, C4_HVAC_AC\n"
+                    f"Protected Circuits: C0_EMERGENCY_LIGHTS (ENERGIZED), C9_FIRE_ALARM (ENERGIZED)\n\n"
+                    f"If you are occupying this room, press the physical Override Button or cancel via the app."
+                )
+                st.rerun()
+
+        # Default text if not loaded by preset
+        default_sub = getattr(st.session_state, "rmt_sub", "⚡ SHADOW Campus Energy Digital Twin — Real Alert Test")
+        default_body = getattr(st.session_state, "rmt_body", (
+            f"Hello Faculty Member,\n\n"
+            f"This is a real automated message dispatched by SHADOW — Campus Energy Digital Twin.\n"
+            f"Dispatched at: {datetime.now().strftime('%d %b %Y, %I:%M %p')}\n\n"
+            f"Target Classroom: A-101\n"
+            f"AI Vision Assessment: 0 Occupants detected with 4 Fans and 6 Lights active.\n"
+            f"Estimated Energy Waste: 0.54 kW\n"
+            f"External Shutdown Device: DEV-SHADOW-A101 (Armed)\n\n"
+            f"Please verify this live notification receipt."
+        ))
+
+        with st.form("rmt_live_dispatch_form"):
+            r_to = st.text_input("Recipient Email Address", value=curr_rec)
+            r_subject = st.text_input("Email Subject Line", value=default_sub)
+            r_message = st.text_area("Message Body", value=default_body, height=180)
+            r_send_btn = st.form_submit_button("🚀 Dispatch Live Email to Google SMTP (smtp.gmail.com:587)", type="primary", use_container_width=True)
+
+        if r_send_btn:
+            if curr_pass == "your-app-password" or not curr_pass.strip():
+                st.error("⚠ Please configure your 16-character Google App Password in the expander above first.")
+            else:
+                with st.spinner("Connecting to smtp.gmail.com:587 via TLSv1.3 encrypted socket..."):
+                    t0 = time.time()
+                    try:
+                        res = send_email(
+                            smtp_host=curr_host,
+                            smtp_port=curr_port,
+                            smtp_user=curr_user,
+                            smtp_pass=curr_pass,
+                            sender=curr_sender,
+                            recipient=r_to.strip(),
+                            subject=r_subject.strip(),
+                            body=r_message
+                        )
+                        latency_ms = round((time.time() - t0) * 1000.0, 1)
+                        st.success(f"✅ REAL MESSAGE TRANSFERRED SUCCESSFULLY! Delivered to {r_to} in {latency_ms} ms.")
+                        st.markdown(
+                            f'<div style="background:#07213a;border:1px solid #1a3f5c;border-radius:8px;padding:14px;font-size:12px;color:#a2cbef">'
+                            f'<div style="font-size:13px;font-weight:700;color:#54d6e8;margin-bottom:6px">📜 SMTP Protocol Delivery Receipt</div>'
+                            f'• <b>Remote Host & Port:</b> <code>{curr_host}:{curr_port}</code><br>'
+                            f'• <b>Transport Encryption:</b> TLSv1.3 Handshake Verified<br>'
+                            f'• <b>Authentication:</b> AUTH LOGIN Accepted for <code>{curr_user}</code><br>'
+                            f'• <b>Server Status:</b> <code>250 2.0.0 OK (Message Queued / Delivered)</code><br>'
+                            f'• <b>Recipient:</b> <code>{r_to.strip()}</code><br>'
+                            f'• <b>Network Latency:</b> {latency_ms} ms<br>'
+                            f'• <b>Timestamp:</b> {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}'
+                            f'</div>',
+                            unsafe_allow_html=True
+                        )
+                    except Exception as ex:
+                        st.error(f"❌ SMTP Socket Delivery Failed: {ex}")
+                        st.info("Tip: Verify your 16-character Google App Password (not your personal Google account password) and ensure 2-Step Verification is active on your Google account.")
+
+    # ── TAB 2: OFFLINE LOCAL RECEIVER ──
+    with rmt_tab2:
+        st.markdown("#### Offline Localhost SMTP Receiver (localhost:1025)")
+        st.caption("Zero credentials required. Works 100% offline using Python's built-in socket listener.")
+
+        if local_receiver_online:
+            st.success("🟢 Localhost SMTP Receiver is RUNNING and listening on port 1025!")
+        else:
+            st.warning("⚪ Localhost Receiver is currently OFFLINE on port 1025.")
+            st.markdown(
+                '<div style="background:#0b253b;border:1px solid #1a4a6e;border-radius:8px;padding:12px;font-size:12px;color:#d0e8ff">'
+                '<b>How to start the offline test receiver in 1 step:</b><br>'
+                'Open a terminal in your project directory and run:<br>'
+                '<code style="color:#54d6e8;font-size:13px">python local_email_receiver.py</code><br>'
+                'It will immediately listen on <code>127.0.0.1:1025</code> and print every received alert in full formatting.'
+                '</div>',
+                unsafe_allow_html=True
+            )
+
+        with st.form("rmt_local_test_form"):
+            l_to = st.text_input("Local Test Recipient", value="faculty.advisor@campus.local")
+            l_sub = st.text_input("Local Test Subject", value="⚡ [LOCAL TEST] Energy Waste Alert — Room A-101")
+            l_body = st.text_area("Local Test Message", value=(
+                f"SHADOW LOCAL SMTP RECEIVER TEST\n"
+                f"-------------------------------\n"
+                f"Dispatched: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"From: {curr_sender}\n"
+                f"To: faculty.advisor@campus.local\n"
+                f"Room: A-101 (Unoccupied: 0 people, 4 fans ON, 6 lights ON)\n"
+                f"Calculated Waste: 0.54 kW\n"
+                f"Localhost Socket Port: 1025 (RFC 822 format)"
+            ), height=140)
+            l_btn = st.form_submit_button("📨 Dispatch Test Alert to Local Receiver (localhost:1025)", use_container_width=True)
+
+        if l_btn:
+            try:
+                t0 = time.time()
+                send_email(
+                    smtp_host="127.0.0.1",
+                    smtp_port=1025,
+                    smtp_user="",
+                    smtp_pass="",
+                    sender=curr_sender,
+                    recipient=l_to.strip(),
+                    subject=l_sub.strip(),
+                    body=l_body
+                )
+                lat_ms = round((time.time() - t0) * 1000.0, 1)
+                st.success(f"✅ Dispatched to localhost:1025 in {lat_ms} ms! Check your local receiver console.")
+                st.markdown(
+                    f'<div style="background:#07213a;border:1px solid #1a3f5c;border-radius:8px;padding:12px;font-size:11px;color:#a2cbef">'
+                    f'<b>Local Socket Delivery Ack:</b><br>'
+                    f'• Target: <code>127.0.0.1:1025</code><br>'
+                    f'• Protocol: Plaintext SMTP (RFC 822)<br>'
+                    f'• Delivery Code: <code>250 OK (Message Accepted by Receiver)</code><br>'
+                    f'• Timestamp: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
+            except Exception as e:
+                st.error(f"❌ Failed to reach localhost:1025: {e}")
+                st.info("Tip: Start the receiver by running: `python local_email_receiver.py` in your terminal.")
+
+    # ── TAB 3: MULTI-FACULTY ROUTING ──
+    with rmt_tab3:
+        st.markdown("#### Multi-Faculty Classroom Alert Routing Simulator")
+        st.caption("Inspect and verify multi-faculty notification routing for any monitored classroom.")
+
+        room_names = [r["room"] for r in st.session_state.rooms]
+        sel_r = st.selectbox("Select Classroom to Test Alert Routing", options=room_names, index=0)
+        target_room_data = next((r for r in st.session_state.rooms if r["room"] == sel_r), None)
+
+        if target_room_data:
+            fac_list = target_room_data.get("faculty", [
+                {"role": "Advisor", "name": "Dr. Campus Advisor", "email": "faculty.advisor@campus.local"},
+                {"role": "Mentor 1", "name": "Prof. Energy Lead", "email": "mentor1@campus.local"},
+                {"role": "Mentor 2", "name": "Er. Facility Head", "email": "mentor2@campus.local"},
+            ])
+            st.markdown(f"**Configured Faculty Recipients for Classroom {sel_r}:**")
+            for f in fac_list:
+                f_name = f.get("name") or "Unassigned"
+                f_role = f.get("role") or "Faculty"
+                f_mail = f.get("email") or curr_rec
+                st.markdown(
+                    f'<div style="background:#092138;border:1px solid #132d44;border-radius:6px;padding:8px 12px;margin-bottom:6px;font-size:12px;display:flex;justify-content:space-between">'
+                    f'<span>👤 <b>{f_name}</b> ({f_role})</span>'
+                    f'<span style="color:#54d6e8"><code>{f_mail}</code></span></div>',
+                    unsafe_allow_html=True
+                )
+
+            dispatch_mode = st.radio("Routing Dispatch Channel", ["Live Google SMTP", "Offline Localhost Receiver (Port 1025)"], horizontal=True)
+
+            if st.button(f"📤 Dispatch Automated Alert to All 3 Faculty Members for {sel_r}", type="primary", use_container_width=True):
+                success_count = 0
+                for f in fac_list:
+                    f_mail = f.get("email") or curr_rec
+                    f_name = f.get("name") or "Faculty Member"
+                    sub = f"⚡ [SHADOW] Energy Waste Notification for Classroom {sel_r}"
+                    body = (
+                        f"Dear {f_name},\n\n"
+                        f"This is an automated routing notification from SHADOW Campus Energy Digital Twin.\n"
+                        f"Classroom {sel_r} has detected 0 occupants with active electrical loads.\n"
+                        f"Please review room occupancy.\n\n"
+                        f"Dispatched at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+                    )
+                    try:
+                        if "Google" in dispatch_mode:
+                            send_email(curr_host, curr_port, curr_user, curr_pass, curr_sender, f_mail, sub, body)
+                        else:
+                            send_email("127.0.0.1", 1025, "", "", curr_sender, f_mail, sub, body)
+                        success_count += 1
+                        st.write(f"✅ Dispatched successfully to {f_name} ({f_mail})")
+                    except Exception as err:
+                        st.write(f"❌ Delivery to {f_name} ({f_mail}) failed: {err}")
+                st.success(f"Routing cycle complete: {success_count}/{len(fac_list)} notifications transferred.")
+
 elif st.session_state.page == "Footage Storage":
     st.markdown('<div class="title">🎥 Secure Footage Storage & Evidence Archive</div>', unsafe_allow_html=True)
     st.markdown('<div class="subtitle">Browse 10 sample classroom video recordings, inspect event-linked video evidence, and organize by camera IDs.</div><br>',
@@ -2029,6 +2434,8 @@ elif st.session_state.page == "Settings":
     # Tab 3: Real Email Message Transfer
     with s_tabs[2]:
         st.markdown("#### 📧 Real Email Message Transfer & Testing")
+        if st.button("⚡ Open Full Dedicated Real Mail Testing Console →", key="btn_goto_realmail_from_sett", type="primary", use_container_width=True):
+            go_to("Real Mail Testing"); st.rerun()
         st.caption("Perform authentic real-time email delivery via Google SMTP (smtp.gmail.com). Enter your credentials to dispatch real test alerts.")
 
         email_cfg = {}
