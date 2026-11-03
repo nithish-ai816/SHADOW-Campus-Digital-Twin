@@ -8,7 +8,7 @@ import os
 import json
 import time
 from datetime import datetime
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Tuple, Optional
 import numpy as np
 import cv2
 
@@ -18,8 +18,8 @@ from energy_waste import EnergyWasteEngine, DEFAULT_SCHEDULES
 from device_integration import ExternalDeviceManager, WorkflowState
 
 class ShadowTestSuite:
-    def __init__(self, base_dir: str = r"C:\Users\HP\Desktop\NEW_SHADOW"):
-        self.base_dir = base_dir
+    def __init__(self, base_dir: Optional[str] = None):
+        self.base_dir = base_dir or os.path.dirname(os.path.abspath(__file__))
         self.ai = CameraAIEngine()
         self.waste = EnergyWasteEngine()
         self.dev_mgr = ExternalDeviceManager()
@@ -293,7 +293,7 @@ class ShadowTestSuite:
 if __name__ == "__main__":
     import sys
     sys.stdout.reconfigure(encoding="utf-8")
-    suite = ShadowTestSuite(r"C:\Users\HP\Desktop\NEW_SHADOW")
+    suite = ShadowTestSuite()
     results = suite.run_all_tests()
     print("=" * 60)
     print("SHADOW END-TO-END VERIFICATION TEST SUITE (12/12 TESTS)")
