@@ -1,6 +1,6 @@
 """
 SHADOW - SpeakIT-Inspired Authentication (Sign In + Add New User) & Role-Based User Management
-Emerald Green (#059669), Deep Navy (#0F172A), Clean White (#FFFFFF), Light Slate (#F8FAFC).
+Emerald Green (#35d69a), Deep Navy (#f0f7ff), Clean White (#081a2e), Light Slate (#040d18).
 Never hardcodes or publicly prints administrator passwords in frontend source code.
 """
 
@@ -34,14 +34,15 @@ def render_login_page() -> None:
     st.markdown(
         """
         <style>
-        html, body, .stApp { background: #F8FAFC !important; color: #0F172A !important; }
+        html, body, .stApp { background: #040d18 !important; color: #f0f7ff !important; }
         section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] { display: none !important; }
         .login-hero {
-            background: linear-gradient(145deg, #0F172A 0%, #064E3B 100%);
+            background: linear-gradient(145deg, #07192d 0%, #030e1a 60%, #082942 100%);
+            border: 1px solid #143d5d;
             border-radius: 20px;
             padding: 44px 36px;
-            color: #FFFFFF;
-            box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
+            color: #eaf4ff;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
             min-height: 490px;
             display: flex;
             flex-direction: column;
@@ -49,9 +50,9 @@ def render_login_page() -> None:
         }
         .login-badge {
             display: inline-block;
-            background: rgba(16, 185, 129, 0.18);
-            border: 1px solid rgba(16, 185, 129, 0.45);
-            color: #6EE7B7;
+            background: rgba(84, 214, 232, 0.14);
+            border: 1px solid rgba(84, 214, 232, 0.45);
+            color: #54d6e8;
             padding: 5px 14px;
             border-radius: 999px;
             font-size: 11px;
@@ -61,11 +62,11 @@ def render_login_page() -> None:
             width: fit-content;
         }
         .login-card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
+            background: #081a2e;
+            border: 1px solid #143d5d;
             border-radius: 20px;
             padding: 28px 30px;
-            box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
             margin-bottom: 10px;
         }
         </style>
@@ -77,7 +78,7 @@ def render_login_page() -> None:
 
     with col_left:
         logo_img = (
-            f'<img src="data:image/png;base64,{logo_b64}" style="height:56px;width:56px;object-fit:contain;" />'
+            f'<img src="data:image/png;base64,{logo_b64}" style="height:56px;width:56px;object-fit:contain;filter:drop-shadow(0 0 16px rgba(84,214,232,0.45));" />'
             if logo_b64
             else '<div style="font-size:44px">⚡</div>'
         )
@@ -88,20 +89,20 @@ def render_login_page() -> None:
                     <div style="display:flex;align-items:center;gap:14px;margin-bottom:26px;">
                         {logo_img}
                         <div>
-                            <div style="font-size:28px;font-weight:800;letter-spacing:2px;color:#FFFFFF;">SHADOW</div>
-                            <div style="font-size:12px;color:#6EE7B7;font-weight:600;">Campus Energy Digital Twin</div>
+                            <div style="font-size:28px;font-weight:800;letter-spacing:2px;color:#f0f7ff;">SHADOW</div>
+                            <div style="font-size:12px;color:#54d6e8;font-weight:600;">Campus Energy Digital Twin</div>
                         </div>
                     </div>
                     <div class="login-badge">AI Vision · Zero Energy Meters · Real SMS Alerts</div>
-                    <h2 style="font-size:30px;font-weight:800;line-height:1.25;margin-top:22px;color:#F8FAFC;">
+                    <h2 style="font-size:30px;font-weight:800;line-height:1.25;margin-top:22px;color:#f0f7ff;">
                         See the room.<br>Understand the load.<br>Detect the waste.
                     </h2>
-                    <p style="font-size:14px;color:#CBD5E1;line-height:1.65;margin-top:16px;">
+                    <p style="font-size:14px;color:#9bbbd9;line-height:1.65;margin-top:16px;">
                         Non-intrusive YOLO + OpenCV occupancy auditing, live campus digital twin hierarchy,
                         schedule-aware waste detection, and direct mobile SMS alert dispatch.
                     </p>
                 </div>
-                <div style="border-top:1px solid rgba(255,255,255,0.14);padding-top:16px;font-size:12px;color:#94A3B8;">
+                <div style="border-top:1px solid rgba(255,255,255,0.14);padding-top:16px;font-size:12px;color:#7fa3bf;">
                     Enterprise Cyber-Physical Architecture · SQLite Persistent Storage · Role-Based Security
                 </div>
             </div>
@@ -113,8 +114,8 @@ def render_login_page() -> None:
         st.markdown(
             """
             <div class="login-card">
-                <div style="font-size:22px;font-weight:800;color:#0F172A;">Sign in to SHADOW</div>
-                <div style="font-size:13px;color:#64748B;margin-top:4px;">
+                <div style="font-size:22px;font-weight:800;color:#f0f7ff;">Sign in to SHADOW</div>
+                <div style="font-size:13px;color:#7fa3bf;margin-top:4px;">
                     Authorized Campus Energy Monitoring Portal
                 </div>
             </div>

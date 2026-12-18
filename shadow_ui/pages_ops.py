@@ -210,7 +210,7 @@ def render_alerts_page() -> None:
         return
 
     for a in filtered:
-        border = "#DC2626" if a.priority in ("Critical", "High") else "#D97706"
+        border = "#ff5269" if a.priority in ("Critical", "High") else "#ffbd4a"
         demo_badge = '<span class="pill pill-blue">DEMO DATA</span>' if a.is_demonstration else ""
         ack_badge = '<span class="pill pill-green">ACKNOWLEDGED</span>' if a.is_acknowledged else '<span class="pill pill-amber">ACTIVE / UNACK</span>'
         read_lbl = "Read" if a.is_read else "Unread"
@@ -219,10 +219,10 @@ def render_alerts_page() -> None:
             f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">'
             f'<div><b style="font-size:15px">{a.alert_code} · Block {a.building_code} Room {a.room_number}</b> '
             f'&nbsp;{status_pill(a.priority)} {ack_badge} {demo_badge}</div>'
-            f'<div style="font-size:12px;color:#64748B">{a.created_at.strftime("%Y-%m-%d %H:%M:%S")} · {read_lbl} · SMS: {status_pill(a.sms_status)}</div>'
+            f'<div style="font-size:12px;color:#7fa3bf">{a.created_at.strftime("%Y-%m-%d %H:%M:%S")} · {read_lbl} · SMS: {status_pill(a.sms_status)}</div>'
             f'</div>'
-            f'<div style="font-size:13px;color:#334155;margin:8px 0">{a.message}</div>'
-            f'<div style="font-size:12px;color:#64748B">'
+            f'<div style="font-size:13px;color:#cfe3f7;margin:8px 0">{a.message}</div>'
+            f'<div style="font-size:12px;color:#7fa3bf">'
             f'Occupancy: <b>{a.occupancy_count}</b> · Schedule: <b>{a.timetable_status}</b> · '
             f'Est. Load: <b>{a.estimated_load_kw:.2f} kW</b> · Duration: <b>{a.waste_duration_min:.0f} min</b> · '
             f'Est. Potential Waste: <b>{a.estimated_waste_kwh:.2f} kWh</b>'
@@ -276,9 +276,9 @@ def render_sms_center_page() -> None:
     with c2:
         st.markdown(f'<div class="shadow-card"><div class="kpi-title">Total Messages</div><div class="kpi-val">{total_sent}</div><div class="kpi-sub">Logged in SQLite</div></div>', unsafe_allow_html=True)
     with c3:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Submitted / Confirmed</div><div class="kpi-val" style="color:#059669">{submitted_cnt}</div><div class="kpi-sub">{delivered_cnt} carrier-confirmed</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Submitted / Confirmed</div><div class="kpi-val" style="color:#35d69a">{submitted_cnt}</div><div class="kpi-sub">{delivered_cnt} carrier-confirmed</div></div>', unsafe_allow_html=True)
     with c4:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Failed / Unconfigured</div><div class="kpi-val" style="color:#DC2626">{failed_cnt}</div><div class="kpi-sub">Honest error tracking</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Failed / Unconfigured</div><div class="kpi-val" style="color:#ff5269">{failed_cnt}</div><div class="kpi-sub">Honest error tracking</div></div>', unsafe_allow_html=True)
 
     st.info(f"**Environment Credentials Status:** {cfg['details']} — API keys are strictly read from `.env` and never stored in frontend source or committed to GitHub.")
 
@@ -543,12 +543,13 @@ def render_shutdown_control_page() -> None:
 
 
 # =====================================================================
-# 15. ANALYTICS AND REPORTS (DB-BACKED + CSV EXPORT)
+# 15. ENERGY ANALYSIS, ENERGY REPORTS & ENERGY SCORE
 # =====================================================================
-def render_analytics_reports_page() -> None:
+def render_energy_analysis_page() -> None:
     render_page_header(
-        "Analytics & Audit Reports",
-        "Database-backed trend analytics across buildings, rooms, occupancy, potential waste, alerts, and SMS history with CSV exports.",
+        "Energy Analysis",
+        "Database-backed analytics across campus buildings, rooms, estimated connected loads, and potential waste trends.",
+        badge_text="Energy Management",
     )
 
     with get_session() as db:
@@ -556,93 +557,264 @@ def render_analytics_reports_page() -> None:
         rooms = db.query(Room).order_by(Room.room_number).all()
         r_map = {r.id: r for r in rooms}
         waste_events = db.query(WasteEvent).order_by(WasteEvent.detected_at.asc()).all()
+        room_loads = {r.id: get_room_estimated_load(db, r.id) for r in rooms}
+
+    c1, c2 = st.columns(2, gap="medium")
+    with c1:
+        st.markdown("##### Building-wise Estimated Connected Load (kW)")
+        b_totals = {}
+        for r in rooms:
+            bcode = buildings[r.building_id].code if r.building_id in buildings else "?"
+            b_totals[f"Block {bcode}"] = b_totals.get(f"Block {bcode}", 0.0) + room_loads[r.id][1]
+        fig_b = go.Figure(data=[go.Bar(x=list(b_totals.keys()), y=list(b_totals.values()), marker_color="#35d69a")])
+        fig_b.update_layout(
+            height=300,
+            paper_bgcolor="#081a2e",
+            plot_bgcolor="#040d18",
+            font=dict(color="#cfe3f7"),
+            yaxis=dict(title="Est. Load (kW)", gridcolor="#143d5d"),
+        )
+        st.plotly_chart(fig_b, use_container_width=True, config={"displayModeBar": False})
+
+    with c2:
+        st.markdown("##### Room-wise Potential Waste Comparison (kWh)")
+        w_by_room = {}
+        for w in waste_events:
+            rnum = r_map[w.room_id].room_number if w.room_id in r_map else "?"
+            w_by_room[rnum] = w_by_room.get(rnum, 0.0) + w.estimated_waste_kwh
+        if w_by_room:
+            fig_w = go.Figure(data=[go.Bar(x=list(w_by_room.keys()), y=list(w_by_room.values()), marker_color="#ff5269")])
+            fig_w.update_layout(
+                height=300,
+                paper_bgcolor="#081a2e",
+                plot_bgcolor="#040d18",
+                font=dict(color="#cfe3f7"),
+                yaxis=dict(title="Est. Waste (kWh)", gridcolor="#143d5d"),
+            )
+            st.plotly_chart(fig_w, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("No waste events logged yet for comparison chart.")
+
+    st.markdown("##### Potential Waste Timeline (Historical Events)")
+    if waste_events:
+        w_df = pd.DataFrame([
+            {"Date": w.detected_at.strftime("%Y-%m-%d %H:%M"), "Est Waste (kWh)": w.estimated_waste_kwh}
+            for w in waste_events
+        ])
+        fig_t = go.Figure(
+            data=[
+                go.Scatter(
+                    x=w_df["Date"],
+                    y=w_df["Est Waste (kWh)"],
+                    mode="lines+markers",
+                    line=dict(color="#54d6e8", width=2.5),
+                    fill="tozeroy",
+                    fillcolor="rgba(84, 214, 232, 0.14)",
+                )
+            ]
+        )
+        fig_t.update_layout(
+            height=280,
+            paper_bgcolor="#081a2e",
+            plot_bgcolor="#040d18",
+            font=dict(color="#cfe3f7"),
+            yaxis=dict(title="Est. Potential Waste (kWh)", gridcolor="#143d5d"),
+        )
+        st.plotly_chart(fig_t, use_container_width=True, config={"displayModeBar": False})
+
+
+def render_energy_reports_page() -> None:
+    render_page_header(
+        "Energy Reports & CSV Exports",
+        "Export database-verified room inventory loads, potential energy waste events, occupancy logs, and SMS history.",
+        badge_text="Audit Ready",
+    )
+
+    with get_session() as db:
+        buildings = {b.id: b for b in db.query(Building).all()}
+        rooms = db.query(Room).order_by(Room.room_number).all()
+        r_map = {r.id: r for r in rooms}
+        waste_events = db.query(WasteEvent).order_by(WasteEvent.detected_at.desc()).all()
         occ_events = db.query(OccupancyEvent).order_by(OccupancyEvent.detected_at.desc()).limit(200).all()
-        alerts = db.query(Alert).order_by(Alert.created_at.desc()).all()
         sms_logs = db.query(SmsMessageLog).order_by(SmsMessageLog.created_at.desc()).all()
         room_loads = {r.id: get_room_estimated_load(db, r.id) for r in rooms}
 
-    t_view, t_exp = st.tabs(["📊 Interactive Trend Analytics", "📥 CSV Audit Report Exports"])
+    rooms_df = pd.DataFrame([
+        {
+            "Room": r.room_number,
+            "Block": buildings[r.building_id].code if r.building_id in buildings else "?",
+            "Occupancy": r.occupancy_status,
+            "People": r.last_people_count,
+            "Configured Devices": room_loads[r.id][2],
+            "Est Load (kW)": room_loads[r.id][1],
+            "Waste Status": r.waste_status,
+            "Dataset": "Demo" if r.is_demo_data else "Live",
+        }
+        for r in rooms
+    ])
+    waste_df = pd.DataFrame([
+        {
+            "ID": w.id,
+            "Room": r_map[w.room_id].room_number if w.room_id in r_map else "?",
+            "Schedule": w.timetable_status,
+            "Est Load (kW)": w.estimated_load_kw,
+            "Duration (min)": w.duration_minutes,
+            "Est Waste (kWh)": w.estimated_waste_kwh,
+            "Est Cost (Rs.)": w.estimated_cost_inr,
+            "Status": w.status,
+            "Timestamp": w.detected_at.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        for w in waste_events
+    ])
+    occ_df = pd.DataFrame([
+        {
+            "ID": e.id,
+            "Room": r_map[e.room_id].room_number if e.room_id in r_map else "?",
+            "People": e.detected_people_count,
+            "Status": e.occupancy_status,
+            "Model": e.model_used,
+            "Source": e.source_mode,
+            "Timestamp": e.detected_at.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        for e in occ_events
+    ])
+    sms_df = pd.DataFrame([
+        {
+            "ID": s.id,
+            "Recipient": s.recipient_number,
+            "Room": s.room_number,
+            "Type": s.message_type,
+            "Provider": s.provider_name,
+            "Msg ID": s.provider_message_id,
+            "Status": s.delivery_status,
+            "Timestamp": s.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        for s in sms_logs
+    ])
 
-    with t_view:
-        c1, c2 = st.columns(2, gap="medium")
-        with c1:
-            st.markdown("##### Building-wise Estimated Connected Load (kW)")
-            b_totals = {}
-            for r in rooms:
-                bcode = buildings[r.building_id].code if r.building_id in buildings else "?"
-                b_totals[f"Block {bcode}"] = b_totals.get(f"Block {bcode}", 0.0) + room_loads[r.id][1]
-            fig_b = go.Figure(data=[go.Bar(x=list(b_totals.keys()), y=list(b_totals.values()), marker_color="#059669")])
-            fig_b.update_layout(height=300, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="Est. Load (kW)")
-            st.plotly_chart(fig_b, use_container_width=True, config={"displayModeBar": False})
+    t1, t2, t3, t4 = st.tabs(["🏫 Room Load Report", "⚡ Waste Events Report", "🤖 Occupancy Log", "📱 SMS Dispatch Report"])
+    with t1:
+        st.dataframe(rooms_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Export Rooms Report (CSV)", rooms_df.to_csv(index=False).encode(), "shadow_rooms_report.csv", "text/csv", type="primary")
+    with t2:
+        st.dataframe(waste_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Export Waste Events (CSV)", waste_df.to_csv(index=False).encode(), "shadow_waste_events.csv", "text/csv", type="primary")
+    with t3:
+        st.dataframe(occ_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Export Occupancy History (CSV)", occ_df.to_csv(index=False).encode(), "shadow_occupancy_history.csv", "text/csv", type="primary")
+    with t4:
+        st.dataframe(sms_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Export SMS History (CSV)", sms_df.to_csv(index=False).encode(), "shadow_sms_history.csv", "text/csv", type="primary")
 
-        with c2:
-            st.markdown("##### Room-wise Potential Waste Comparison (kWh)")
-            w_by_room = {}
-            for w in waste_events:
-                rnum = r_map[w.room_id].room_number if w.room_id in r_map else "?"
-                w_by_room[rnum] = w_by_room.get(rnum, 0.0) + w.estimated_waste_kwh
-            if w_by_room:
-                fig_w = go.Figure(data=[go.Bar(x=list(w_by_room.keys()), y=list(w_by_room.values()), marker_color="#DC2626")])
-                fig_w.update_layout(height=300, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="Est. Waste (kWh)")
-                st.plotly_chart(fig_w, use_container_width=True, config={"displayModeBar": False})
+
+def render_energy_score_page() -> None:
+    render_page_header(
+        "Campus Energy Score",
+        "Automated efficiency grading (0-100) derived from SQLite room occupancy alignment, active waste events, and connected inventory loads.",
+        badge_text="Efficiency Index",
+    )
+
+    with get_session() as db:
+        buildings = {b.id: b for b in db.query(Building).all()}
+        rooms = db.query(Room).order_by(Room.room_number).all()
+        waste_events = db.query(WasteEvent).filter_by(status="ACTIVE").all()
+        room_loads = {r.id: get_room_estimated_load(db, r.id) for r in rooms}
+
+    room_scores = []
+    for r in rooms:
+        _, kw, qty = room_loads[r.id]
+        active_w = sum(w.estimated_waste_kwh for w in waste_events if w.room_id == r.id)
+        if r.waste_status == "OCCUPIED" or r.waste_status == "NORMAL":
+            score = 96
+        elif r.waste_status == "EMPTY_SCHEDULED":
+            score = 84
+        elif r.waste_status == "UNKNOWN":
+            score = 72
+        elif r.waste_status == "POTENTIAL_WASTE":
+            penalty = min(55, int(round(18 + active_w * 20)))
+            score = max(25, 100 - penalty)
+        else:
+            score = 80
+        grade = "A+" if score >= 95 else ("A" if score >= 85 else ("B" if score >= 75 else ("C" if score >= 60 else "D")))
+        room_scores.append({
+            "Room": r.room_number,
+            "Block": buildings[r.building_id].code if r.building_id in buildings else "?",
+            "Status": r.waste_status,
+            "Est Load (kW)": kw,
+            "Active Waste (kWh)": round(active_w, 2),
+            "Energy Score": score,
+            "Grade": grade,
+        })
+
+    campus_score = round(sum(x["Energy Score"] for x in room_scores) / max(1, len(room_scores)), 1)
+    campus_grade = "A" if campus_score >= 85 else ("B" if campus_score >= 75 else ("C" if campus_score >= 60 else "D"))
+    grade_clr = "#35d69a" if campus_score >= 85 else ("#ffbd4a" if campus_score >= 70 else "#ff5269")
+
+    c1, c2, c3 = st.columns(3, gap="medium")
+    with c1:
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Overall Campus Energy Score</div><div class="kpi-val" style="color:{grade_clr}">{campus_score} / 100</div><div class="kpi-sub">Grade {campus_grade} · Live SQLite Evaluation</div></div>', unsafe_allow_html=True)
+    with c2:
+        efficient_cnt = sum(1 for x in room_scores if x["Energy Score"] >= 85)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">High-Efficiency Rooms</div><div class="kpi-val" style="color:#35d69a">{efficient_cnt} / {len(room_scores)}</div><div class="kpi-sub">Score ≥ 85 (No waste detected)</div></div>', unsafe_allow_html=True)
+    with c3:
+        flagged_cnt = sum(1 for x in room_scores if x["Energy Score"] < 70)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Rooms Needing Inspection</div><div class="kpi-val" style="color:#ff5269">{flagged_cnt}</div><div class="kpi-sub">Potential waste lowering score</div></div>', unsafe_allow_html=True)
+
+    st.markdown("#### 🏆 Room-by-Room Efficiency Scorecard")
+    st.dataframe(pd.DataFrame(room_scores).sort_values(by="Energy Score", ascending=False), use_container_width=True, hide_index=True)
+
+
+# =====================================================================
+# 16. TIME MANAGEMENT (DURATION RULES, GRACE PERIOD & TIMERS)
+# =====================================================================
+def render_time_management_page() -> None:
+    render_page_header(
+        "Time Management & Duration Rules",
+        "Configure empty-room waste duration thresholds, scheduled class grace periods, SMS cooldowns, and inspect active timers.",
+        badge_text="Time & Alerts",
+    )
+
+    c1, c2 = st.columns([1.1, 1.2], gap="medium")
+    with c1:
+        with st.container(border=True):
+            st.markdown("#### ⏱️ Timing & Threshold Configuration")
+            with st.form("time_mgmt_form"):
+                wd_th = st.number_input("Potential Waste Duration Threshold (minutes)", 1, 180, int(float(get_setting("waste_duration_threshold_min", "15"))))
+                gr_pd = st.number_input("Scheduled Class Grace Period (minutes)", 0, 60, int(float(get_setting("grace_period_min", "5"))))
+                sms_cd = st.number_input("Duplicate SMS Suppression Cooldown (minutes)", 1, 180, int(float(get_setting("sms_cooldown_min", "15"))))
+                cd_sec = st.number_input("Authorized Dry-Run Countdown Window (seconds)", 10, 300, int(float(get_setting("countdown_seconds", "60"))), step=5)
+                conf_int = st.number_input("AI Occupancy Confirmation Interval (seconds)", 2, 120, int(float(get_setting("confirmation_interval_sec", "10"))))
+                sub = st.form_submit_button("Save Timing Rules", use_container_width=True)
+            if sub:
+                actor = st.session_state.current_user["username"]
+                set_setting("waste_duration_threshold_min", str(wd_th), actor)
+                set_setting("grace_period_min", str(gr_pd), actor)
+                set_setting("sms_cooldown_min", str(sms_cd), actor)
+                set_setting("countdown_seconds", str(cd_sec), actor)
+                set_setting("confirmation_interval_sec", str(conf_int), actor)
+                st.success("Timing & duration thresholds persisted to SQLite.")
+
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### 🕒 Active Empty-Room Duration Timers")
+            timers = waste_detector._empty_timers
+            if not timers:
+                st.info("No active unoccupied room timers running in memory right now.")
             else:
-                st.info("No waste events logged yet for trend chart.")
-
-        st.markdown("##### Potential Waste Timeline (Daily / Cumulative)")
-        if waste_events:
-            w_df = pd.DataFrame([
-                {"Date": w.detected_at.strftime("%Y-%m-%d %H:%M"), "Est Waste (kWh)": w.estimated_waste_kwh}
-                for w in waste_events
-            ])
-            fig_t = go.Figure(data=[go.Scatter(x=w_df["Date"], y=w_df["Est Waste (kWh)"], mode="lines+markers", line=dict(color="#0F172A", width=2.5))])
-            fig_t.update_layout(height=280, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="kWh")
-            st.plotly_chart(fig_t, use_container_width=True, config={"displayModeBar": False})
-
-    with t_exp:
-        rooms_df = pd.DataFrame([
-            {
-                "Room": r.room_number,
-                "Block": buildings[r.building_id].code if r.building_id in buildings else "?",
-                "Occupancy": r.occupancy_status,
-                "People": r.last_people_count,
-                "Configured Devices": room_loads[r.id][2],
-                "Est Load (kW)": room_loads[r.id][1],
-                "Waste Status": r.waste_status,
-            }
-            for r in rooms
-        ])
-        waste_df = pd.DataFrame([
-            {
-                "ID": w.id,
-                "Room": r_map[w.room_id].room_number if w.room_id in r_map else "?",
-                "Est Load (kW)": w.estimated_load_kw,
-                "Duration (min)": w.duration_minutes,
-                "Est Waste (kWh)": w.estimated_waste_kwh,
-                "Status": w.status,
-                "Timestamp": w.detected_at.isoformat(),
-            }
-            for w in waste_events
-        ])
-        sms_df = pd.DataFrame([
-            {
-                "ID": s.id,
-                "Recipient": s.recipient_number,
-                "Room": s.room_number,
-                "Type": s.message_type,
-                "Provider": s.provider_name,
-                "Msg ID": s.provider_message_id,
-                "Status": s.delivery_status,
-                "Timestamp": s.created_at.isoformat(),
-            }
-            for s in sms_logs
-        ])
-        e1, e2, e3 = st.columns(3)
-        with e1:
-            st.download_button("⬇ Export Rooms Report (CSV)", rooms_df.to_csv(index=False).encode(), "shadow_rooms_report.csv", "text/csv", use_container_width=True)
-        with e2:
-            st.download_button("⬇ Export Waste Events (CSV)", waste_df.to_csv(index=False).encode(), "shadow_waste_events.csv", "text/csv", use_container_width=True)
-        with e3:
-            st.download_button("⬇ Export SMS History (CSV)", sms_df.to_csv(index=False).encode(), "shadow_sms_history.csv", "text/csv", use_container_width=True)
+                now_dt = datetime.now()
+                t_rows = [
+                    {
+                        "Room": rm,
+                        "Timer Started": st_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                        "Elapsed (min)": round((now_dt - st_dt).total_seconds() / 60.0, 2),
+                    }
+                    for rm, st_dt in timers.items()
+                ]
+                st.dataframe(pd.DataFrame(t_rows), use_container_width=True, hide_index=True)
+                if st.button("Reset All Active Empty Timers", key="tm_reset_timers", use_container_width=True):
+                    waste_detector._empty_timers.clear()
+                    st.success("All active empty-room duration timers cleared.")
+                    st.rerun()
 
 
 # =====================================================================

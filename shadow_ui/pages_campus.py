@@ -77,14 +77,14 @@ def render_dashboard_page() -> None:
 
     # 8 Required KPI Statistics Cards (2 rows of 4)
     kpis = [
-        ("Total Buildings", str(len(buildings)), "Active campus blocks", "#0F172A"),
-        ("Total Floors", str(len(floors)), "Monitored vertical zones", "#0F172A"),
-        ("Total Rooms", str(len(rooms)), "Rooms in digital twin", "#0F172A"),
-        ("Occupied Rooms", str(occ_rooms), "Verified by AI occupancy", "#059669"),
-        ("Empty Rooms", str(empty_rooms), "0 occupants detected", "#D97706"),
-        ("Potential Waste Rooms", str(waste_rooms), f"{unread_alerts} unread alert(s)", "#DC2626"),
-        ("Est. Connected Load", f"{total_connected_kw:.2f} kW", "Inventory sum Σ(n_i × p_i)", "#0284C7"),
-        ("Est. Potential Waste", f"{total_waste_kwh:.2f} kWh", "Active unattenuated waste", "#DC2626"),
+        ("Total Buildings", str(len(buildings)), "Active campus blocks", "#f0f7ff"),
+        ("Total Floors", str(len(floors)), "Monitored vertical zones", "#f0f7ff"),
+        ("Total Rooms", str(len(rooms)), "Rooms in digital twin", "#f0f7ff"),
+        ("Occupied Rooms", str(occ_rooms), "Verified by AI occupancy", "#35d69a"),
+        ("Empty Rooms", str(empty_rooms), "0 occupants detected", "#ffbd4a"),
+        ("Potential Waste Rooms", str(waste_rooms), f"{unread_alerts} unread alert(s)", "#ff5269"),
+        ("Est. Connected Load", f"{total_connected_kw:.2f} kW", "Inventory sum Σ(n_i × p_i)", "#54d6e8"),
+        ("Est. Potential Waste", f"{total_waste_kwh:.2f} kWh", "Active unattenuated waste", "#ff5269"),
     ]
     for row_start in (0, 4):
         cols = st.columns(4, gap="medium")
@@ -117,13 +117,13 @@ def render_dashboard_page() -> None:
                     st.markdown(
                         f'<div class="shadow-card">'
                         f'<div style="display:flex;justify-content:space-between;align-items:center">'
-                        f'<b style="font-size:15px;color:#0F172A">Block {b.code}</b>'
+                        f'<b style="font-size:15px;color:#f0f7ff">Block {b.code}</b>'
                         f'{status_pill("POTENTIAL_WASTE" if b_waste else "NORMAL")}'
                         f'</div>'
-                        f'<div style="font-size:12px;color:#64748B;margin:4px 0 8px">{b.name}</div>'
-                        f'<div style="font-size:12.5px;color:#334155">'
+                        f'<div style="font-size:12px;color:#7fa3bf;margin:4px 0 8px">{b.name}</div>'
+                        f'<div style="font-size:12.5px;color:#cfe3f7">'
                         f'Rooms: <b>{len(b_rooms)}</b> · Est. Load: <b>{b_kw:.1f} kW</b><br>'
-                        f'Waste Alerts: <b style="color:{"#DC2626" if b_waste else "#059669"}">{b_waste}</b>'
+                        f'Waste Alerts: <b style="color:{"#ff5269" if b_waste else "#35d69a"}">{b_waste}</b>'
                         f'</div></div>',
                         unsafe_allow_html=True,
                     )
@@ -132,7 +132,7 @@ def render_dashboard_page() -> None:
         if rooms:
             r_labels = [r.room_number for r in rooms]
             r_kws = [room_loads[r.id][0] for r in rooms]
-            r_colors = ["#DC2626" if r.waste_status == "POTENTIAL_WASTE" else "#059669" for r in rooms]
+            r_colors = ["#ff5269" if r.waste_status == "POTENTIAL_WASTE" else "#35d69a" for r in rooms]
             fig = go.Figure(
                 data=[
                     go.Bar(
@@ -146,10 +146,10 @@ def render_dashboard_page() -> None:
             fig.update_layout(
                 height=280,
                 margin=dict(l=10, r=10, t=12, b=10),
-                paper_bgcolor="#FFFFFF",
-                plot_bgcolor="#F8FAFC",
-                font=dict(color="#334155", size=11),
-                yaxis=dict(title="Estimated Load (kW)", gridcolor="#E2E8F0"),
+                paper_bgcolor="#081a2e",
+                plot_bgcolor="#040d18",
+                font=dict(color="#cfe3f7", size=11),
+                yaxis=dict(title="Estimated Load (kW)", gridcolor="#143d5d"),
                 xaxis=dict(title="Room Number"),
             )
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
@@ -164,14 +164,14 @@ def render_dashboard_page() -> None:
             f'<b>{cam_snap["camera_name"]} (Room {cam_snap["room_number"]})</b>'
             f'{status_pill(cam_status)}'
             f'</div>'
-            f'<div style="font-size:12.5px;color:#475569;margin-top:8px">'
+            f'<div style="font-size:12.5px;color:#a2cbef;margin-top:8px">'
             f'Model: <b>{cam_snap["model_used"]}</b><br>'
             f'Detected People: <b>{cam_people}</b> · Frames Captured: <b>{cam_snap["frames_captured"]}</b>'
             f'</div></div>',
             unsafe_allow_html=True,
         )
         if st.button("Open Live Camera Monitoring →", key="dash_cam_btn", type="primary", use_container_width=True):
-            st.session_state.page = "Live Camera Monitoring"
+            st.session_state.page = "Live Monitoring"
             st.rerun()
 
         st.markdown("#### 📱 SMS Notification Status")
@@ -181,13 +181,13 @@ def render_dashboard_page() -> None:
             f'<b>Provider: {sms_cfg["provider"].upper()}</b>'
             f'{status_pill("CONNECTED" if sms_cfg["configured"] else "NOT_CONFIGURED")}'
             f'</div>'
-            f'<div style="font-size:12px;color:#475569;margin-top:8px">{sms_cfg["details"]}</div>'
-            f'<div style="font-size:12px;color:#64748B;margin-top:4px">Total Messages Logged: <b>{len(sms_logs)}</b></div>'
+            f'<div style="font-size:12px;color:#a2cbef;margin-top:8px">{sms_cfg["details"]}</div>'
+            f'<div style="font-size:12px;color:#7fa3bf;margin-top:4px">Total Messages Logged: <b>{len(sms_logs)}</b></div>'
             f'</div>',
             unsafe_allow_html=True,
         )
         if st.button("Open SHADOW Message Center →", key="dash_sms_btn", use_container_width=True):
-            st.session_state.page = "SMS Message Center"
+            st.session_state.page = "Notifications"
             st.rerun()
 
         st.markdown("#### 🚨 Latest Potential Waste Alerts")
@@ -197,12 +197,12 @@ def render_dashboard_page() -> None:
             for al in alerts[:3]:
                 demo_tag = " [DEMO]" if al.is_demonstration else ""
                 st.markdown(
-                    f'<div class="shadow-card" style="border-left:4px solid #DC2626;padding:12px 14px">'
+                    f'<div class="shadow-card" style="border-left:4px solid #ff5269;padding:12px 14px">'
                     f'<div style="display:flex;justify-content:space-between;font-size:13px">'
                     f'<b>Room {al.room_number} (Block {al.building_code}){demo_tag}</b>'
                     f'{status_pill(al.sms_status)}'
                     f'</div>'
-                    f'<div style="font-size:12px;color:#475569;margin-top:4px">{al.message}</div>'
+                    f'<div style="font-size:12px;color:#a2cbef;margin-top:4px">{al.message}</div>'
                     f'</div>',
                     unsafe_allow_html=True,
                 )
@@ -294,8 +294,8 @@ def render_digital_twin_page() -> None:
                 f'<b style="font-size:16px">Room {rm.room_number}</b>'
                 f'{status_pill(rm.waste_status)}'
                 f'</div>'
-                f'<div style="font-size:12px;color:#64748B;margin:3px 0 8px">{rm.room_name}</div>'
-                f'<div style="font-size:12.5px;color:#334155">'
+                f'<div style="font-size:12px;color:#7fa3bf;margin:3px 0 8px">{rm.room_name}</div>'
+                f'<div style="font-size:12.5px;color:#cfe3f7">'
                 f'Occupancy: <b>{rm.occupancy_status} ({rm.last_people_count})</b><br>'
                 f'Configured Devices: <b>{tot_qty}</b> · Est. Load: <b>{tot_w/1000.0:.2f} kW</b><br>'
                 f'Camera: <b>{cam.camera_name if cam else "None"}</b> ({cam.connection_status if cam else "N/A"})'
@@ -344,12 +344,15 @@ def render_digital_twin_page() -> None:
         )
         if st.button(f"📹 Open Room {sel_rm.room_number} in Live Camera →", type="primary", use_container_width=True, key="dt_go_cam"):
             st.session_state.selected_cam_room = sel_rm.room_number
-            st.session_state.page = "Live Camera Monitoring"
+            st.session_state.page = "Live Monitoring"
             st.rerun()
 
 
 def render_building_management_page() -> None:
     render_page_header("Building Management", "Add, edit, delete, and inspect campus blocks stored in SQLite.")
+    if st.button("🏛️ Open Interactive Campus Digital Twin Hierarchy →", key="bm_go_twin", type="secondary"):
+        st.session_state.page = "Campus Digital Twin"
+        st.rerun()
 
     with get_session() as db:
         buildings = db.query(Building).order_by(Building.code).all()
