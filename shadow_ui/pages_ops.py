@@ -210,7 +210,7 @@ def render_alerts_page() -> None:
         return
 
     for a in filtered:
-        border = "#DC2626" if a.priority in ("Critical", "High") else "#D97706"
+        border = "#ff5269" if a.priority in ("Critical", "High") else "#ffbd4a"
         demo_badge = '<span class="pill pill-blue">DEMO DATA</span>' if a.is_demonstration else ""
         ack_badge = '<span class="pill pill-green">ACKNOWLEDGED</span>' if a.is_acknowledged else '<span class="pill pill-amber">ACTIVE / UNACK</span>'
         read_lbl = "Read" if a.is_read else "Unread"
@@ -219,10 +219,10 @@ def render_alerts_page() -> None:
             f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">'
             f'<div><b style="font-size:15px">{a.alert_code} · Block {a.building_code} Room {a.room_number}</b> '
             f'&nbsp;{status_pill(a.priority)} {ack_badge} {demo_badge}</div>'
-            f'<div style="font-size:12px;color:#64748B">{a.created_at.strftime("%Y-%m-%d %H:%M:%S")} · {read_lbl} · SMS: {status_pill(a.sms_status)}</div>'
+            f'<div style="font-size:12px;color:#7fa3bf">{a.created_at.strftime("%Y-%m-%d %H:%M:%S")} · {read_lbl} · SMS: {status_pill(a.sms_status)}</div>'
             f'</div>'
-            f'<div style="font-size:13px;color:#334155;margin:8px 0">{a.message}</div>'
-            f'<div style="font-size:12px;color:#64748B">'
+            f'<div style="font-size:13px;color:#cfe3f7;margin:8px 0">{a.message}</div>'
+            f'<div style="font-size:12px;color:#7fa3bf">'
             f'Occupancy: <b>{a.occupancy_count}</b> · Schedule: <b>{a.timetable_status}</b> · '
             f'Est. Load: <b>{a.estimated_load_kw:.2f} kW</b> · Duration: <b>{a.waste_duration_min:.0f} min</b> · '
             f'Est. Potential Waste: <b>{a.estimated_waste_kwh:.2f} kWh</b>'
@@ -276,9 +276,9 @@ def render_sms_center_page() -> None:
     with c2:
         st.markdown(f'<div class="shadow-card"><div class="kpi-title">Total Messages</div><div class="kpi-val">{total_sent}</div><div class="kpi-sub">Logged in SQLite</div></div>', unsafe_allow_html=True)
     with c3:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Submitted / Confirmed</div><div class="kpi-val" style="color:#059669">{submitted_cnt}</div><div class="kpi-sub">{delivered_cnt} carrier-confirmed</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Submitted / Confirmed</div><div class="kpi-val" style="color:#35d69a">{submitted_cnt}</div><div class="kpi-sub">{delivered_cnt} carrier-confirmed</div></div>', unsafe_allow_html=True)
     with c4:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Failed / Unconfigured</div><div class="kpi-val" style="color:#DC2626">{failed_cnt}</div><div class="kpi-sub">Honest error tracking</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Failed / Unconfigured</div><div class="kpi-val" style="color:#ff5269">{failed_cnt}</div><div class="kpi-sub">Honest error tracking</div></div>', unsafe_allow_html=True)
 
     st.info(f"**Environment Credentials Status:** {cfg['details']} — API keys are strictly read from `.env` and never stored in frontend source or committed to GitHub.")
 
@@ -571,8 +571,8 @@ def render_analytics_reports_page() -> None:
             for r in rooms:
                 bcode = buildings[r.building_id].code if r.building_id in buildings else "?"
                 b_totals[f"Block {bcode}"] = b_totals.get(f"Block {bcode}", 0.0) + room_loads[r.id][1]
-            fig_b = go.Figure(data=[go.Bar(x=list(b_totals.keys()), y=list(b_totals.values()), marker_color="#059669")])
-            fig_b.update_layout(height=300, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="Est. Load (kW)")
+            fig_b = go.Figure(data=[go.Bar(x=list(b_totals.keys()), y=list(b_totals.values()), marker_color="#35d69a")])
+            fig_b.update_layout(height=300, paper_bgcolor="#091e32", plot_bgcolor="#071629", yaxis_title="Est. Load (kW)")
             st.plotly_chart(fig_b, use_container_width=True, config={"displayModeBar": False})
 
         with c2:
@@ -582,8 +582,8 @@ def render_analytics_reports_page() -> None:
                 rnum = r_map[w.room_id].room_number if w.room_id in r_map else "?"
                 w_by_room[rnum] = w_by_room.get(rnum, 0.0) + w.estimated_waste_kwh
             if w_by_room:
-                fig_w = go.Figure(data=[go.Bar(x=list(w_by_room.keys()), y=list(w_by_room.values()), marker_color="#DC2626")])
-                fig_w.update_layout(height=300, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="Est. Waste (kWh)")
+                fig_w = go.Figure(data=[go.Bar(x=list(w_by_room.keys()), y=list(w_by_room.values()), marker_color="#ff5269")])
+                fig_w.update_layout(height=300, paper_bgcolor="#091e32", plot_bgcolor="#071629", yaxis_title="Est. Waste (kWh)")
                 st.plotly_chart(fig_w, use_container_width=True, config={"displayModeBar": False})
             else:
                 st.info("No waste events logged yet for trend chart.")
@@ -594,8 +594,8 @@ def render_analytics_reports_page() -> None:
                 {"Date": w.detected_at.strftime("%Y-%m-%d %H:%M"), "Est Waste (kWh)": w.estimated_waste_kwh}
                 for w in waste_events
             ])
-            fig_t = go.Figure(data=[go.Scatter(x=w_df["Date"], y=w_df["Est Waste (kWh)"], mode="lines+markers", line=dict(color="#0F172A", width=2.5))])
-            fig_t.update_layout(height=280, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="kWh")
+            fig_t = go.Figure(data=[go.Scatter(x=w_df["Date"], y=w_df["Est Waste (kWh)"], mode="lines+markers", line=dict(color="#f0f7ff", width=2.5))])
+            fig_t.update_layout(height=280, paper_bgcolor="#091e32", plot_bgcolor="#071629", yaxis_title="kWh")
             st.plotly_chart(fig_t, use_container_width=True, config={"displayModeBar": False})
 
     with t_exp:
