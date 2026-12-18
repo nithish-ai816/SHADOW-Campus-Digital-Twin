@@ -35,6 +35,9 @@ from shadow_core.database import (
     set_setting,
 )
 from shadow_core.email_service import (
+    ensure_local_receiver_running,
+    get_local_received_emails,
+    is_email_password_placeholder,
     is_local_receiver_online,
     load_email_config,
     save_email_config,
@@ -443,18 +446,34 @@ def render_sms_center_page() -> None:
 
     # ── OPTION 2: EMAIL NOTIFICATION TRANSFER ─────────────────────────
     with ch_email:
-        with st.expander("🔑 Configure Gmail / SMTP Credentials (Saved locally to .streamlit/secrets.toml)", expanded=False):
+        pw_missing = is_email_password_placeholder(str(email_cfg.get("smtp_password", "")))
+        if pw_missing:
+            st.warning(
+                "Live Gmail SMTP App Password is still set to placeholder (`your-app-password`). "
+                "Open **Configure Gmail / SMTP Credentials** below to enter your 16-char Google App Password, "
+                "or switch route to **Offline Localhost Receiver (127.0.0.1:1025)** and click **Start Offline Test Receiver**."
+            )
+
+        with st.expander("🔑 Configure Gmail / SMTP Credentials (Saved locally to .streamlit/secrets.toml)", expanded=pw_missing):
             with st.form("email_cfg_form"):
                 eh = st.text_input("SMTP Host", value=str(email_cfg.get("smtp_host", "smtp.gmail.com")))
-                ep = st.number_input("SMTP Port (587 TLS / 465 SSL / 1025 Local)", value=int(email_cfg.get("smtp_port", 587)), step=1)
+                ep = st.number_input("SMTP Port (465 SSL / 587 TLS / 1025 Local)", value=int(email_cfg.get("smtp_port", 465)), step=1)
                 eu = st.text_input("SMTP / Gmail Username", value=str(email_cfg.get("smtp_username", "")), placeholder="yourname@gmail.com")
-                epw = st.text_input("16-char Google App Password", value=str(email_cfg.get("smtp_password", "")), type="password")
+                epw = st.text_input(
+                    "16-char Google App Password",
+                    value="" if pw_missing else str(email_cfg.get("smtp_password", "")),
+                    type="password",
+                    placeholder="Paste 16-char Google App Password (myaccount.google.com/apppasswords)",
+                )
                 es = st.text_input("Sender Email", value=str(email_cfg.get("sender_email", "")))
                 er = st.text_input("Default Test Recipient Email", value=str(email_cfg.get("test_recipient", "")))
                 if st.form_submit_button("💾 Save Email Credentials", use_container_width=True):
-                    save_email_config(eh, int(ep), eu, epw, es or eu, er or eu)
-                    st.success("Email SMTP settings saved locally to `.streamlit/secrets.toml`.")
-                    st.rerun()
+                    if not epw.strip() and "gmail" in eh.lower():
+                        st.error("Please enter your 16-character Google App Password (regular Gmail password is rejected by Google SMTP).")
+                    else:
+                        save_email_config(eh, int(ep), eu, epw, es or eu, er or eu)
+                        st.success("Email SMTP settings saved locally to `.streamlit/secrets.toml`.")
+                        st.rerun()
 
         em_c1, em_c2 = st.columns([1.25, 1.0], gap="medium")
         with em_c1:
@@ -519,7 +538,21 @@ def render_sms_center_page() -> None:
                 else:
                     st.caption("Select Gmail SMTP or Offline Localhost (1025) and click Send to view live SMTP protocol status.")
                 if not local_rx_online:
-                    st.caption("Offline testing tip: run `python local_email_receiver.py` in a second terminal to listen on `127.0.0.1:1025`.")
+                    st.warning("Offline Localhost Receiver (127.0.0.1:1025) is currently OFF.")
+                    if st.button("▶ Start Offline Test Receiver (127.0.0.1:1025)", key="em_start_local_rx", use_container_width=True):
+                        ok_rx, msg_rx = ensure_local_receiver_running()
+                        if ok_rx:
+                            st.success(msg_rx)
+                            st.rerun()
+                        else:
+                            st.error(msg_rx)
+                else:
+                    st.success("Offline Localhost Receiver (127.0.0.1:1025) is ONLINE.")
+                    cap_msgs = get_local_received_emails()
+                    if cap_msgs:
+                        with st.expander(f"📨 Captured Local Emails ({len(cap_msgs)})", expanded=False):
+                            for item in cap_msgs[:3]:
+                                st.text(f"[{item['timestamp']}]\n{item['raw'][:450]}")
 
     # ── COMBINED HISTORY ─────────────────────────────────────────────
     with ch_history:
