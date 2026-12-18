@@ -188,7 +188,7 @@ def render_live_camera_page() -> None:
             ok_enc, buf = cv2.imencode(".jpg", snap["annotated_frame"])
             if ok_enc:
                 b64_img = base64.b64encode(buf).decode("utf-8")
-                border_col = "#35d69a" if snap["is_real_camera"] else "#ffbd4a"
+                border_col = "#059669" if snap["is_real_camera"] else "#D97706"
                 st.markdown(
                     f'<img src="data:image/jpeg;base64,{b64_img}" '
                     f'style="width:100%;border-radius:14px;border:2px solid {border_col};box-shadow:0 8px 24px rgba(15,23,42,0.12);" />',
@@ -196,10 +196,10 @@ def render_live_camera_page() -> None:
                 )
         else:
             st.markdown(
-                '<div class="shadow-card" style="text-align:center;padding:70px 20px;background:#081b2e">'
+                '<div class="shadow-card" style="text-align:center;padding:70px 20px;background:#F1F5F9">'
                 '<div style="font-size:36px">📷</div>'
-                '<div style="font-size:15px;font-weight:700;color:#f0f7ff;margin-top:8px">Camera Feed Idle</div>'
-                '<div style="font-size:13px;color:#7fa3bf;margin-top:4px">'
+                '<div style="font-size:15px;font-weight:700;color:#0F172A;margin-top:8px">Camera Feed Idle</div>'
+                '<div style="font-size:13px;color:#64748B;margin-top:4px">'
                 'Click <b>▶ Start Camera</b> or <b>📸 Capture Single Frame</b> above to connect your live laptop/USB webcam.'
                 '</div></div>',
                 unsafe_allow_html=True,
@@ -217,12 +217,12 @@ def render_live_camera_page() -> None:
             f'<div style="display:flex;justify-content:space-between;align-items:center">'
             f'<b>Camera: {snap["camera_name"]}</b>'
             f'{status_pill(snap["connection_status"])}'
-            f'</div><hr style="margin:8px 0;border-color:#15334d">'
-            f'<div style="font-size:13px;color:#cfe3f7;line-height:1.8">'
+            f'</div><hr style="margin:8px 0;border-color:#E2E8F0">'
+            f'<div style="font-size:13px;color:#334155;line-height:1.8">'
             f'<b>Assigned Building:</b> Block {b_obj.code if b_obj else "A"}<br>'
             f'<b>Room Number:</b> {sel_room}<br>'
             f'<b>AI Detection Model:</b> {snap["model_used"]}<br>'
-            f'<b>Detected People Count:</b> <span style="font-size:18px;font-weight:800;color:#f0f7ff">{p_count}</span><br>'
+            f'<b>Detected People Count:</b> <span style="font-size:18px;font-weight:800;color:#0F172A">{p_count}</span><br>'
             f'<b>Occupancy Classification:</b> {status_pill(occ_lbl)}<br>'
             f'<b>Last Detection Time:</b> {last_dt}<br>'
             f'<b>Frames Captured:</b> {snap["frames_captured"]}'
@@ -506,7 +506,7 @@ def render_device_inventory_page() -> None:
     with c2:
         st.markdown(f'<div class="shadow-card"><div class="kpi-title">Estimated Load (Watts)</div><div class="kpi-val">{tot_w:,.0f} W</div><div class="kpi-sub">Inventory formula Σ(n_i × p_i)</div></div>', unsafe_allow_html=True)
     with c3:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Estimated Load (kW)</div><div class="kpi-val" style="color:#35d69a">{tot_kw:.2f} kW</div><div class="kpi-sub">Inventory-based estimate (non-metered)</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Estimated Load (kW)</div><div class="kpi-val" style="color:#059669">{tot_kw:.2f} kW</div><div class="kpi-sub">Inventory-based estimate (non-metered)</div></div>', unsafe_allow_html=True)
 
     if filtered_devs:
         st.dataframe(

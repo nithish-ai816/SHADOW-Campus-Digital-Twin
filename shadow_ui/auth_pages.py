@@ -1,7 +1,7 @@
 """
-SHADOW - Authentication (Login + New User Registration) & Role-Based User Management Pages
-Dark-blue enterprise SaaS design with salted PBKDF2-HMAC-SHA256 password hashing.
-Never hardcodes or publicly exposes administrator passwords in UI source code.
+SHADOW - SpeakIT-Inspired Authentication (Sign In + Add New User) & Role-Based User Management
+Emerald Green (#059669), Deep Navy (#0F172A), Clean White (#FFFFFF), Light Slate (#F8FAFC).
+Never hardcodes or publicly prints administrator passwords in frontend source code.
 """
 
 from __future__ import annotations
@@ -29,30 +29,29 @@ def has_permission(perm: str) -> bool:
 
 
 def render_login_page() -> None:
-    """Renders deep dark-blue SpeakIT-inspired login + New User registration portal."""
+    """Renders SpeakIT-inspired split enterprise SaaS login + New User Registration screen."""
     logo_b64 = get_logo_b64()
     st.markdown(
         """
         <style>
-        html, body, .stApp { background: #041322 !important; color: #eaf4ff !important; }
+        html, body, .stApp { background: #F8FAFC !important; color: #0F172A !important; }
         section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] { display: none !important; }
         .login-hero {
-            background: linear-gradient(145deg, #092138 0%, #051628 60%, #072f46 100%);
-            border: 1px solid #164468;
+            background: linear-gradient(145deg, #0F172A 0%, #064E3B 100%);
             border-radius: 20px;
-            padding: 42px 34px;
-            color: #eaf4ff;
-            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
-            min-height: 500px;
+            padding: 44px 36px;
+            color: #FFFFFF;
+            box-shadow: 0 20px 50px rgba(15, 23, 42, 0.22);
+            min-height: 490px;
             display: flex;
             flex-direction: column;
             justify-content: space-between;
         }
         .login-badge {
             display: inline-block;
-            background: rgba(84, 214, 232, 0.14);
-            border: 1px solid rgba(84, 214, 232, 0.45);
-            color: #54d6e8;
+            background: rgba(16, 185, 129, 0.18);
+            border: 1px solid rgba(16, 185, 129, 0.45);
+            color: #6EE7B7;
             padding: 5px 14px;
             border-radius: 999px;
             font-size: 11px;
@@ -61,23 +60,24 @@ def render_login_page() -> None:
             text-transform: uppercase;
             width: fit-content;
         }
-        .login-card-hdr {
-            background: #091e32;
-            border: 1px solid #163d5c;
-            border-radius: 16px;
-            padding: 22px 24px;
-            margin-bottom: 12px;
+        .login-card {
+            background: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 20px;
+            padding: 28px 30px;
+            box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+            margin-bottom: 10px;
         }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
-    _, col_left, col_right, _ = st.columns([0.35, 1.15, 1.0, 0.35], gap="large")
+    _, col_left, col_right, _ = st.columns([0.4, 1.15, 1.0, 0.4], gap="large")
 
     with col_left:
         logo_img = (
-            f'<img src="data:image/png;base64,{logo_b64}" style="height:58px;width:58px;object-fit:contain;filter:drop-shadow(0 0 18px rgba(84,214,232,0.45));" />'
+            f'<img src="data:image/png;base64,{logo_b64}" style="height:56px;width:56px;object-fit:contain;" />'
             if logo_b64
             else '<div style="font-size:44px">⚡</div>'
         )
@@ -88,21 +88,21 @@ def render_login_page() -> None:
                     <div style="display:flex;align-items:center;gap:14px;margin-bottom:26px;">
                         {logo_img}
                         <div>
-                            <div style="font-size:30px;font-weight:800;letter-spacing:2.5px;color:#FFFFFF;">SHADOW</div>
-                            <div style="font-size:12px;color:#54d6e8;font-weight:600;">Campus Energy Digital Twin</div>
+                            <div style="font-size:28px;font-weight:800;letter-spacing:2px;color:#FFFFFF;">SHADOW</div>
+                            <div style="font-size:12px;color:#6EE7B7;font-weight:600;">Campus Energy Digital Twin</div>
                         </div>
                     </div>
                     <div class="login-badge">AI Vision · Zero Energy Meters · Real SMS Alerts</div>
-                    <h2 style="font-size:30px;font-weight:800;line-height:1.25;margin-top:22px;color:#f0f7ff;">
+                    <h2 style="font-size:30px;font-weight:800;line-height:1.25;margin-top:22px;color:#F8FAFC;">
                         See the room.<br>Understand the load.<br>Detect the waste.
                     </h2>
-                    <p style="font-size:14px;color:#9bbbd9;line-height:1.65;margin-top:16px;">
+                    <p style="font-size:14px;color:#CBD5E1;line-height:1.65;margin-top:16px;">
                         Non-intrusive YOLO + OpenCV occupancy auditing, live campus digital twin hierarchy,
                         schedule-aware waste detection, and direct mobile SMS alert dispatch.
                     </p>
                 </div>
-                <div style="border-top:1px solid #163d5c;padding-top:16px;font-size:12px;color:#7fa3bf;">
-                    Enterprise Cyber-Physical Architecture · SQLite Persistent Storage · PBKDF2 Security
+                <div style="border-top:1px solid rgba(255,255,255,0.14);padding-top:16px;font-size:12px;color:#94A3B8;">
+                    Enterprise Cyber-Physical Architecture · SQLite Persistent Storage · Role-Based Security
                 </div>
             </div>
             """,
@@ -112,10 +112,10 @@ def render_login_page() -> None:
     with col_right:
         st.markdown(
             """
-            <div class="login-card-hdr">
-                <div style="font-size:22px;font-weight:800;color:#f0f7ff;">SHADOW Access Portal</div>
-                <div style="font-size:13px;color:#8da9c6;margin-top:4px;">
-                    Sign in to an existing account or register as a new campus user
+            <div class="login-card">
+                <div style="font-size:22px;font-weight:800;color:#0F172A;">Sign in to SHADOW</div>
+                <div style="font-size:13px;color:#64748B;margin-top:4px;">
+                    Authorized Campus Energy Monitoring Portal
                 </div>
             </div>
             """,
@@ -216,13 +216,12 @@ def render_login_page() -> None:
 def render_user_management_page() -> None:
     render_page_header(
         "User Management & Password Settings",
-        "Change your password anytime, add new campus users, and manage role permissions.",
+        "Change your password anytime, add new campus users, and manage role-based permissions.",
         badge_text="RBAC Security",
     )
 
     cur_u = st.session_state.get("current_user") or {}
 
-    # ── Change My Own Password (Available to ALL signed-in users) ──
     with st.expander("🔑 Change My Password", expanded=True):
         with st.form("self_change_pw_form"):
             cp_old = st.text_input("Current Password", type="password")
