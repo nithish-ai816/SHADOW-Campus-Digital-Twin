@@ -21,6 +21,7 @@ from shadow_core.database import (
     Building,
     Camera,
     ElectricalDevice,
+    Floor,
     Room,
     SmsRecipient,
     TimetableEntry,
@@ -29,6 +30,7 @@ from shadow_core.database import (
     get_session,
     get_setting,
 )
+from shadow_core.email_service import is_local_receiver_online, load_email_config, send_real_email
 from shadow_core.sms_service import format_waste_alert_sms, sms_service
 
 
@@ -88,9 +90,11 @@ class CampusWasteDetector:
         trigger_sms: bool = False,
         duration_override_min: Optional[float] = None,
         is_demonstration: bool = False,
+        device_operating_summary: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Executes the full Section 11 algorithm for a single room and persists state to SQLite.
+        Executes the full sensorless waste-detection algorithm for a room and persists state to SQLite.
+        Combines camera occupancy, visual device state evidence (ON/OFF/UNKNOWN), inventory wattages, and timetable.
         """
         now_dt = datetime.now()
         threshold_min = float(get_setting("waste_duration_threshold_min", "15"))
@@ -103,10 +107,47 @@ class CampusWasteDetector:
             if not room:
                 return {"error": f"Room {room_number} not found in database."}
             building = db.get(Building, room.building_id)
+            floor_obj = db.get(Floor, room.floor_id)
             b_code = building.code if building else "A"
+            floor_num = floor_obj.floor_number if floor_obj else 1
 
-            total_w, est_load_kw, total_devices = get_room_estimated_load(db, room.id)
+            total_w, inv_load_kw, total_devices = get_room_estimated_load(db, room.id)
+            active_devices = db.query(ElectricalDevice).filter_by(room_id=room.id, is_active=True).all()
             tt_info = self.check_room_timetable(db, room.id, now_dt)
+
+            # Determine operating-state adjusted estimated power without guessing UNKNOWN devices
+            est_load_kw = inv_load_kw
+            detected_dev_count = 0
+            dev_state_note = "Inventory-configured nominal wattage (visual operating state unverified without per-device feedback)"
+            if device_operating_summary:
+                detected_dev_count = int(device_operating_summary.get("total_detected", 0))
+                devs_seen = device_operating_summary.get("devices", [])
+                if devs_seen:
+                    by_cat_states: Dict[str, List[str]] = {}
+                    for d in devs_seen:
+                        by_cat_states.setdefault(d.get("category", "Other"), []).append(d.get("operating_state", "UNKNOWN"))
+                    # Sum(Device Count * Configured Wattage * Operating-State Factor) when visual evidence exists
+                    adj_w = 0.0
+                    uncertain_cats = []
+                    confirmed_on_w = 0.0
+                    for d in active_devices:
+                        cat_states = by_cat_states.get(d.category, [])
+                        if cat_states and all(s in ("ON", "OFF") for s in cat_states):
+                            on_ratio = sum(1 for s in cat_states if s == "ON") / float(len(cat_states))
+                            cat_w = (d.quantity or 0) * (d.estimated_wattage_w or 0.0) * on_ratio
+                            adj_w += cat_w
+                            confirmed_on_w += cat_w
+                        else:
+                            # Visual evidence absent or UNKNOWN -> preserve potential estimate clearly marked uncertain
+                            uncertain_cats.append(d.category)
+                            adj_w += (d.quantity or 0) * (d.estimated_wattage_w or 0.0)
+                    est_load_kw = round(adj_w / 1000.0, 3)
+                    sc = device_operating_summary.get("state_counts", {})
+                    dev_state_note = (
+                        f"Vision devices={detected_dev_count} (ON={sc.get('ON',0)}, OFF={sc.get('OFF',0)}, "
+                        f"UNKNOWN={sc.get('UNKNOWN',0)}); confirmed ON={round(confirmed_on_w,1)}W"
+                        + (f"; unobserved/uncertain inventory={', '.join(sorted(set(uncertain_cats)))}" if uncertain_cats else "")
+                    )
 
             # STEP 1: Check camera connection
             if not camera_connected or occupancy_count is None:
@@ -268,9 +309,10 @@ class CampusWasteDetector:
 
                 alert_code = f"ALT-{room_number}-{uuid.uuid4().hex[:6].upper()}"
                 alert_msg = (
-                    f"{'[DEMO] ' if is_demonstration else ''}Block {b_code} Room {room_number}: "
-                    f"Occupancy=0, Schedule={tt_info['status_label']}, Est. Load={est_load_kw:.2f} kW "
-                    f"({total_devices} devices) for {duration_min:.1f} min -> Est. Potential Waste: {est_waste_kwh:.2f} kWh."
+                    f"{'[DEMO] ' if is_demonstration else ''}Block {b_code} Floor {floor_num} Room {room_number}: "
+                    f"Occupancy=0, Schedule={tt_info['status_label']}, Est. Power={est_load_kw:.3f} kW "
+                    f"(Configured={total_devices}, VisionDetected={detected_dev_count}; {dev_state_note}) "
+                    f"for {duration_min:.1f} min -> Est. Potential Waste: {est_waste_kwh:.3f} kWh."
                 )
                 al = Alert(
                     alert_code=alert_code,
@@ -304,7 +346,7 @@ class CampusWasteDetector:
             else:
                 created_alert_id = existing_alert.id
 
-            # Commit DB alert before external SMS HTTP call
+            # Commit DB alert before external SMS/Email HTTP calls
             recipients = (
                 db.query(SmsRecipient)
                 .filter(
@@ -316,6 +358,7 @@ class CampusWasteDetector:
             rec_tuples = [(r.id, r.name, r.mobile_number) for r in recipients]
 
         sms_results = []
+        email_result = None
         if trigger_sms and rec_tuples:
             sms_body = format_waste_alert_sms(
                 block_code=b_code,
@@ -340,15 +383,49 @@ class CampusWasteDetector:
                 )
                 sms_results.append({"recipient": rnum, **res})
 
+        if trigger_sms and alert_created:
+            try:
+                em_cfg = load_email_config()
+                em_rcpt = str(em_cfg.get("test_recipient", "")).strip()
+                if is_local_receiver_online():
+                    email_result = send_real_email(
+                        smtp_host="127.0.0.1",
+                        smtp_port=1025,
+                        smtp_user="",
+                        smtp_pass="",
+                        sender=str(em_cfg.get("sender_email") or "shadow@campus.local"),
+                        recipient=em_rcpt or "faculty@campus.local",
+                        subject=f"SHADOW ALERT — Block {b_code} Floor {floor_num} Room {room_number} ({est_waste_kwh:.2f} kWh)",
+                        body=alert_msg,
+                        actor="waste_engine",
+                    )
+                elif em_rcpt and str(em_cfg.get("smtp_password", "")).strip():
+                    email_result = send_real_email(
+                        smtp_host=str(em_cfg.get("smtp_host", "smtp.gmail.com")),
+                        smtp_port=int(em_cfg.get("smtp_port", 587)),
+                        smtp_user=str(em_cfg.get("smtp_username", "")),
+                        smtp_pass=str(em_cfg.get("smtp_password", "")),
+                        sender=str(em_cfg.get("sender_email", "")),
+                        recipient=em_rcpt,
+                        subject=f"SHADOW ALERT — Block {b_code} Floor {floor_num} Room {room_number} ({est_waste_kwh:.2f} kWh)",
+                        body=alert_msg,
+                        actor="waste_engine",
+                    )
+            except Exception:
+                email_result = None
+
         return {
             "room_number": room_number,
             "building_code": b_code,
+            "floor_number": floor_num,
             "occupancy_status": "EMPTY",
             "occupancy_count": 0,
             "waste_status": "POTENTIAL_WASTE",
             "timetable": tt_info,
             "estimated_load_kw": est_load_kw,
             "configured_devices": total_devices,
+            "detected_devices": detected_dev_count,
+            "device_state_note": dev_state_note,
             "duration_minutes": duration_min,
             "estimated_waste_kwh": est_waste_kwh,
             "estimated_cost_inr": est_cost_inr,
@@ -356,6 +433,7 @@ class CampusWasteDetector:
             "alert_created": alert_created,
             "alert_id": created_alert_id,
             "sms_results": sms_results,
+            "email_result": email_result,
             "note": f"Potential energy waste detected: {est_waste_kwh:.2f} kWh estimated over {duration_min:.1f} min.",
         }
 

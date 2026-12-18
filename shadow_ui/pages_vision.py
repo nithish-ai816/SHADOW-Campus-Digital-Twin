@@ -49,13 +49,145 @@ DEVICE_CATEGORIES = [
 
 CATEGORY_DEFAULT_WATTS = {
     "Ceiling Fan": 75.0,
-    "LED Light": 40.0,
+    "LED Light": 20.0,
     "Air Conditioner": 1500.0,
     "Projector": 250.0,
+    "Display / Monitor": 120.0,
+    "Computer / Laptop": 90.0,
     "Computer": 150.0,
     "Lab Equipment": 500.0,
     "Other": 100.0,
 }
+
+
+def _render_live_telemetry_body(cam_mgr, sel_room: str, b_code: str) -> None:
+    snap = cam_mgr.get_snapshot()
+
+    if snap["connection_status"] == "CONNECTED" and snap["is_demonstration"]:
+        st.warning("DEMONSTRATION FALLBACK ACTIVE: Displaying recorded/synthetic demonstration footage, NOT a live hardware camera.")
+    elif snap["connection_status"] == "RECONNECTING":
+        st.warning(
+            f"RECONNECTING (Attempt {snap.get('reconnect_attempts', 0)}): {snap['last_error']} — Occupancy safely marked **UNKNOWN**."
+        )
+    elif snap["connection_status"] in ("UNAVAILABLE", "ERROR"):
+        st.error(f"Camera Error: {snap['last_error']} — Occupancy safely marked as **UNKNOWN** (shutdown blocked).")
+
+    col_vid, col_meta = st.columns([1.55, 1.05], gap="medium")
+
+    with col_vid:
+        st.markdown(f"#### 🎥 Live Feed — {snap['camera_name']} (Block {b_code} · Room {sel_room})")
+        jpg = snap.get("jpeg_bytes")
+        if jpg:
+            b64_img = base64.b64encode(jpg).decode("utf-8")
+            border_col = "#35d69a" if snap["is_real_camera"] else "#ffbd4a"
+            st.markdown(
+                f'<img src="data:image/jpeg;base64,{b64_img}" '
+                f'style="width:100%;border-radius:14px;border:2px solid {border_col};box-shadow:0 8px 24px rgba(15,23,42,0.12);" />',
+                unsafe_allow_html=True,
+            )
+        elif snap["annotated_frame"] is not None:
+            ok_enc, buf = cv2.imencode(".jpg", snap["annotated_frame"])
+            if ok_enc:
+                b64_img = base64.b64encode(buf).decode("utf-8")
+                border_col = "#35d69a" if snap["is_real_camera"] else "#ffbd4a"
+                st.markdown(
+                    f'<img src="data:image/jpeg;base64,{b64_img}" '
+                    f'style="width:100%;border-radius:14px;border:2px solid {border_col};box-shadow:0 8px 24px rgba(15,23,42,0.12);" />',
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.markdown(
+                '<div class="shadow-card" style="text-align:center;padding:70px 20px;background:#061424">'
+                '<div style="font-size:36px">📷</div>'
+                '<div style="font-size:15px;font-weight:700;color:#f0f7ff;margin-top:8px">Camera Feed Idle</div>'
+                '<div style="font-size:13px;color:#7fa3bf;margin-top:4px">'
+                'Click <b>▶ Start Camera</b> or <b>📸 Capture Single Frame</b> above to connect your live laptop/USB webcam.'
+                '</div></div>',
+                unsafe_allow_html=True,
+            )
+
+    with col_meta:
+        st.markdown("#### Telemetry & AI Detection Status")
+        an = snap["analysis"]
+        p_count = an["people_count"] if an else "—"
+        occ_lbl = ("OCCUPIED" if an["people_count"] > 0 else "EMPTY") if an else "UNKNOWN"
+        last_dt = snap["last_detection_time"].strftime("%Y-%m-%d %H:%M:%S") if snap["last_detection_time"] else "Never"
+
+        st.markdown(
+            f'<div class="shadow-card">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center">'
+            f'<b>Camera: {snap["camera_name"]}</b>'
+            f'{status_pill(snap["connection_status"])}'
+            f'</div><hr style="margin:8px 0;border-color:#143d5d">'
+            f'<div style="font-size:13px;color:#cfe3f7;line-height:1.75">'
+            f'<b>Block / Room:</b> Block {b_code} · Room {sel_room}<br>'
+            f'<b>Pipeline Status:</b> `{snap.get("processing_status", "IDLE")}` · '
+            f'<b>FPS:</b> `{snap.get("fps_capture", 0.0)}` · '
+            f'<b>AI Latency:</b> `{snap.get("inference_latency_ms", 0.0)} ms`<br>'
+            f'<b>AI Model:</b> {snap["model_used"]}<br>'
+            f'<b>Detected People Count:</b> <span style="font-size:18px;font-weight:800;color:#f0f7ff">{p_count}</span> '
+            f'&nbsp;{status_pill(occ_lbl)}<br>'
+            f'<b>Last Detection Update:</b> {last_dt} · <b>Frames:</b> {snap["frames_captured"]}'
+            f'</div></div>',
+            unsafe_allow_html=True,
+        )
+
+        # ELECTRICAL DEVICES DETECTED summary panel
+        dev_sum = (an or {}).get("detected_devices_summary", {})
+        tot_dev = int(dev_sum.get("total_detected", 0))
+        cat_counts = dev_sum.get("counts_by_category", {})
+        st_counts = dev_sum.get("state_counts", {})
+        avg_d_conf = int(float(dev_sum.get("avg_confidence", 0.0)) * 100)
+        dev_updated = dev_sum.get("last_updated", "Never")
+        cat_summary_str = ", ".join([f"{k}: {v}" for k, v in cat_counts.items()]) if cat_counts else "None detected in current view"
+        unsup_cats = dev_sum.get("unsupported_categories", [])
+
+        st.markdown(
+            f'<div class="shadow-card" style="border-left:4px solid #54d6e8">'
+            f'<div class="kpi-title">ELECTRICAL DEVICES DETECTED</div>'
+            f'<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:4px">'
+            f'<span style="font-size:24px;font-weight:800;color:#54d6e8">{tot_dev}</span>'
+            f'<span style="font-size:12px;color:#7fa3bf">Avg Confidence: <b>{avg_d_conf}%</b></span>'
+            f'</div>'
+            f'<div style="font-size:12.5px;color:#cfe3f7;line-height:1.65;margin-top:6px">'
+            f'<b>Categories:</b> {cat_summary_str}<br>'
+            f'<b>Operating State (Verified Separately):</b> '
+            f'<span style="color:#35d69a">ON={st_counts.get("ON", 0)}</span> · '
+            f'<span style="color:#9bbbd9">OFF={st_counts.get("OFF", 0)}</span> · '
+            f'<span style="color:#ffbd4a">UNKNOWN={st_counts.get("UNKNOWN", 0)}</span><br>'
+            f'<b>Last Update:</b> {dev_updated}'
+            f'</div></div>',
+            unsafe_allow_html=True,
+        )
+
+        if unsup_cats and not dev_sum.get("is_demonstration_fixture"):
+            st.caption(
+                f"Model class audit (`{snap['model_used']}`): COCO weights detect `person`, `Display / Monitor`, and "
+                f"`Computer / Laptop` live. Custom/finetuned YOLO weights (`models/shadow_devices_yolo.pt`) are required "
+                f"for `{', '.join(unsup_cats)}` — no fake boxes are generated."
+            )
+
+        if an and an.get("detection_boxes"):
+            tracked_rows = []
+            for b in an["detection_boxes"]:
+                if b["class"] == "person":
+                    tracked_rows.append({
+                        "Track": b.get("track_id", "P"),
+                        "Type": "Person",
+                        "State": b.get("status", "Detected"),
+                        "Conf": f"{int(b['confidence']*100)}%",
+                        "BBox": str(b["box"]),
+                    })
+                elif b["class"] in ("electrical_device", "fan", "light", "projector", "ac"):
+                    tracked_rows.append({
+                        "Track": b.get("track_id", "DEV"),
+                        "Type": b.get("category", b["class"]),
+                        "State": b.get("status", "UNKNOWN"),
+                        "Conf": f"{int(b['confidence']*100)}%",
+                        "BBox": str(b["box"]),
+                    })
+            if tracked_rows:
+                st.dataframe(pd.DataFrame(tracked_rows), use_container_width=True, hide_index=True)
 
 
 def render_live_camera_page() -> None:
@@ -119,7 +251,7 @@ def render_live_camera_page() -> None:
                 src_type = "synthetic"
         with c4:
             auto_sms = st.checkbox("Auto SMS on Waste", value=False, key="cam_auto_sms", help="Automatically trigger SMS if waste threshold exceeded")
-            live_refresh = st.checkbox("Live Stream Refresh", value=False, key="cam_live_refresh", help="Auto-refresh preview while camera is running")
+            live_refresh = st.checkbox("Auto-Stream Live Feed", value=True, key="cam_live_refresh", help="Continuously refresh preview & AI detections without full page reload")
 
         conf_th = float(get_setting("confidence_threshold", "0.40"))
         b_start, b_stop, b_snap, b_eval = st.columns(4, gap="small")
@@ -131,7 +263,7 @@ def render_live_camera_page() -> None:
                     source_type=src_type,
                     source_value=src_val,
                     conf_threshold=conf_th,
-                    process_interval_s=1.0,
+                    process_interval_s=0.35,
                     auto_trigger_sms=auto_sms,
                 )
                 ok, msg = cam_mgr.start()
@@ -151,6 +283,7 @@ def render_live_camera_page() -> None:
                     source_type=src_type,
                     source_value=src_val,
                     conf_threshold=conf_th,
+                    process_interval_s=0.35,
                     auto_trigger_sms=auto_sms,
                 )
                 ok, msg = cam_mgr.capture_single_snapshot()
@@ -169,79 +302,19 @@ def render_live_camera_page() -> None:
                     occupancy_count=p_cnt,
                     trigger_sms=auto_sms,
                     is_demonstration=snap_now["is_demonstration"],
+                    device_operating_summary=(snap_now["analysis"] or {}).get("detected_devices_summary"),
                 )
                 st.toast(res.get("note", "Evaluated."))
 
-    snap = cam_mgr.get_snapshot()
+    b_code_cur = b_obj.code if b_obj else "A"
+    if live_refresh and cam_mgr.is_running:
+        @st.fragment(run_every=0.5)
+        def _live_stream_fragment():
+            _render_live_telemetry_body(cam_mgr, sel_room, b_code_cur)
 
-    # Honest labelling of Real vs Demonstration feeds
-    if snap["connection_status"] == "CONNECTED" and snap["is_demonstration"]:
-        st.warning("DEMONSTRATION FALLBACK ACTIVE: Displaying recorded/synthetic demonstration footage, NOT a live hardware camera.")
-    elif snap["connection_status"] in ("UNAVAILABLE", "ERROR"):
-        st.error(f"Camera Error: {snap['last_error']} — Occupancy safely marked as **UNKNOWN** (shutdown blocked).")
-
-    col_vid, col_meta = st.columns([1.6, 1.0], gap="medium")
-
-    with col_vid:
-        st.markdown(f"#### 🎥 Live Feed — {cam_name} (Block {b_obj.code if b_obj else 'A'} · Room {sel_room})")
-        if snap["annotated_frame"] is not None:
-            ok_enc, buf = cv2.imencode(".jpg", snap["annotated_frame"])
-            if ok_enc:
-                b64_img = base64.b64encode(buf).decode("utf-8")
-                border_col = "#35d69a" if snap["is_real_camera"] else "#ffbd4a"
-                st.markdown(
-                    f'<img src="data:image/jpeg;base64,{b64_img}" '
-                    f'style="width:100%;border-radius:14px;border:2px solid {border_col};box-shadow:0 8px 24px rgba(15,23,42,0.12);" />',
-                    unsafe_allow_html=True,
-                )
-        else:
-            st.markdown(
-                '<div class="shadow-card" style="text-align:center;padding:70px 20px;background:#061424">'
-                '<div style="font-size:36px">📷</div>'
-                '<div style="font-size:15px;font-weight:700;color:#f0f7ff;margin-top:8px">Camera Feed Idle</div>'
-                '<div style="font-size:13px;color:#7fa3bf;margin-top:4px">'
-                'Click <b>▶ Start Camera</b> or <b>📸 Capture Single Frame</b> above to connect your live laptop/USB webcam.'
-                '</div></div>',
-                unsafe_allow_html=True,
-            )
-
-    with col_meta:
-        st.markdown("#### Telemetry & AI Detection Status")
-        an = snap["analysis"]
-        p_count = an["people_count"] if an else "—"
-        occ_lbl = ("OCCUPIED" if an["people_count"] > 0 else "EMPTY") if an else "UNKNOWN"
-        last_dt = snap["last_detection_time"].strftime("%Y-%m-%d %H:%M:%S") if snap["last_detection_time"] else "Never"
-
-        st.markdown(
-            f'<div class="shadow-card">'
-            f'<div style="display:flex;justify-content:space-between;align-items:center">'
-            f'<b>Camera: {snap["camera_name"]}</b>'
-            f'{status_pill(snap["connection_status"])}'
-            f'</div><hr style="margin:8px 0;border-color:#143d5d">'
-            f'<div style="font-size:13px;color:#cfe3f7;line-height:1.8">'
-            f'<b>Assigned Building:</b> Block {b_obj.code if b_obj else "A"}<br>'
-            f'<b>Room Number:</b> {sel_room}<br>'
-            f'<b>AI Detection Model:</b> {snap["model_used"]}<br>'
-            f'<b>Detected People Count:</b> <span style="font-size:18px;font-weight:800;color:#f0f7ff">{p_count}</span><br>'
-            f'<b>Occupancy Classification:</b> {status_pill(occ_lbl)}<br>'
-            f'<b>Last Detection Time:</b> {last_dt}<br>'
-            f'<b>Frames Captured:</b> {snap["frames_captured"]}'
-            f'</div></div>',
-            unsafe_allow_html=True,
-        )
-
-        if an and an.get("detection_boxes"):
-            p_boxes = [b for b in an["detection_boxes"] if b["class"] == "person"]
-            if p_boxes:
-                st.markdown("##### Person Detections in Frame")
-                st.dataframe(
-                    pd.DataFrame([
-                        {"Detection": b["label"], "Confidence": f"{int(b['confidence']*100)}%", "BBox": str(b["box"])}
-                        for b in p_boxes
-                    ]),
-                    use_container_width=True,
-                    hide_index=True,
-                )
+        _live_stream_fragment()
+    else:
+        _render_live_telemetry_body(cam_mgr, sel_room, b_code_cur)
 
     st.markdown("#### 📜 Stored Occupancy Detection History (SQLite)")
     if recent_events:
@@ -261,10 +334,6 @@ def render_live_camera_page() -> None:
         st.dataframe(ev_df, use_container_width=True, hide_index=True)
     else:
         st.info("No occupancy detection events recorded yet. Start camera or capture a frame.")
-
-    if live_refresh and snap["is_running"]:
-        time.sleep(1.0)
-        st.rerun()
 
 
 def render_ai_occupancy_page() -> None:
@@ -531,7 +600,7 @@ def render_device_inventory_page() -> None:
     if not has_permission("manage_campus"):
         return
 
-    t1, t2 = st.tabs(["➕ Add Electrical Device", "✏️ Toggle / Delete Device"])
+    t1, t2 = st.tabs(["➕ Add Electrical Device", "✏️ Edit Wattage / Qty & Manage"])
     with t1:
         with st.form("di_add_form"):
             rm_sel = st.selectbox("Assign to Room", list(r_opts.keys()))
@@ -540,6 +609,7 @@ def render_device_inventory_page() -> None:
             qty = st.number_input("Quantity", min_value=1, max_value=200, value=1, step=1)
             watt = st.number_input("Estimated Wattage per Unit (W)", min_value=1.0, max_value=20000.0, value=float(CATEGORY_DEFAULT_WATTS[cat]), step=5.0)
             active = st.checkbox("Active in Room Inventory", value=True)
+            st.caption("Illustrative starter ratings: Fan 75 W · LED Light 20 W · Projector 250 W · AC 1500 W. Adjust to match actual nameplate specs.")
             if st.form_submit_button("Add Device to Room", use_container_width=True):
                 rm = r_opts[rm_sel]
                 with get_session() as db:
@@ -553,14 +623,32 @@ def render_device_inventory_page() -> None:
                             is_active=active,
                         )
                     )
-                st.success(f"Added {qty}x {dname} to Room {rm.room_number}.")
+                st.success(f"Added {qty}x {dname} ({watt}W each) to Room {rm.room_number}.")
                 st.rerun()
 
     with t2:
         if filtered_devs:
             d_opts = {f"ID {d.id}: Room {r_num_map.get(d.room_id)} | {d.quantity}x {d.device_name} ({d.estimated_wattage_w}W)": d for d in filtered_devs}
-            sel_d = st.selectbox("Select Device", list(d_opts.keys()), key="di_ed_sel")
+            sel_d = st.selectbox("Select Device to Edit", list(d_opts.keys()), key="di_ed_sel")
             d_obj = d_opts[sel_d]
+            with st.form("di_edit_watt_form"):
+                ec1, ec2, ec3 = st.columns(3)
+                with ec1:
+                    ed_name = st.text_input("Device Name", value=d_obj.device_name)
+                with ec2:
+                    ed_qty = st.number_input("Quantity", min_value=1, max_value=200, value=int(d_obj.quantity), step=1)
+                with ec3:
+                    ed_watt = st.number_input("Configured Wattage (W)", min_value=1.0, max_value=20000.0, value=float(d_obj.estimated_wattage_w), step=5.0)
+                if st.form_submit_button("💾 Save Wattage & Quantity", type="primary", use_container_width=True):
+                    with get_session() as db:
+                        row = db.get(ElectricalDevice, d_obj.id)
+                        if row:
+                            row.device_name = ed_name.strip() or row.device_name
+                            row.quantity = int(ed_qty)
+                            row.estimated_wattage_w = float(ed_watt)
+                    st.success("Device wattage & count updated in database.")
+                    st.rerun()
+
             b1, b2 = st.columns(2)
             with b1:
                 if st.button("Toggle Active / Inactive", use_container_width=True, key="di_tog_btn"):

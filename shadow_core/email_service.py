@@ -9,6 +9,7 @@ Never commits passwords or secrets.toml to GitHub.
 from __future__ import annotations
 
 import os
+import re
 import smtplib
 import socket
 import ssl
@@ -22,6 +23,11 @@ from shadow_core.config import BASE_DIR
 from shadow_core.database import log_activity
 
 SECRETS_FILE = BASE_DIR / ".streamlit" / "secrets.toml"
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+
+
+def validate_email_address(email: str) -> bool:
+    return bool(_EMAIL_RE.fullmatch(str(email or "").strip()))
 
 
 def load_email_config() -> Dict[str, Any]:
@@ -85,11 +91,17 @@ def send_real_email(
     actor: str = "admin",
 ) -> Dict[str, Any]:
     """Dispatches a real RFC-822 email over localhost:1025 or TLS/SSL SMTP and returns verified status."""
+    recipient_clean = str(recipient or "").strip()
+    if not validate_email_address(recipient_clean):
+        err_msg = f"Invalid recipient email address: '{recipient_clean}'. Enter a valid email (e.g. faculty@campus.edu)."
+        log_activity(actor, "EMAIL_FAILED", recipient_clean or "empty", err_msg, level="WARNING")
+        return {"ok": False, "error": err_msg, "recipient": recipient_clean}
+
     t0 = time.time()
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sender or smtp_user or "shadow@campus.local"
-    msg["To"] = recipient
+    msg["To"] = recipient_clean
     msg.set_content(body)
 
     host_lower = str(smtp_host).strip().lower()

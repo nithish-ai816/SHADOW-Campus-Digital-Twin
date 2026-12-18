@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -20,6 +20,8 @@ from shadow_core.database import (
     Alert,
     Building,
     Camera,
+    DeviceDetectionEvent,
+    Floor,
     OccupancyEvent,
     Room,
     ShutdownRequest,
@@ -472,32 +474,37 @@ def render_sms_center_page() -> None:
                     height=155,
                     key="em_body_input",
                 )
-                if st.button("🚀 Send Email Notification Now", type="primary", use_container_width=True, key="em_send_btn"):
-                    if "Offline" in em_channel:
-                        res_em = send_real_email(
-                            smtp_host="127.0.0.1",
-                            smtp_port=1025,
-                            smtp_user="",
-                            smtp_pass="",
-                            sender=str(email_cfg.get("sender_email") or "shadow@campus.local"),
-                            recipient=em_to.strip() or "faculty@campus.local",
-                            subject=em_sub.strip(),
-                            body=em_body,
-                            actor=st.session_state.current_user["username"],
+
+                def _dispatch_email(sub_txt: str, body_txt: str) -> dict:
+                    use_local = "Offline" in em_channel
+                    return send_real_email(
+                        smtp_host="127.0.0.1" if use_local else str(email_cfg.get("smtp_host", "smtp.gmail.com")),
+                        smtp_port=1025 if use_local else int(email_cfg.get("smtp_port", 587)),
+                        smtp_user="" if use_local else str(email_cfg.get("smtp_username", "")),
+                        smtp_pass="" if use_local else str(email_cfg.get("smtp_password", "")),
+                        sender=str(email_cfg.get("sender_email") or ("shadow@campus.local" if use_local else "")),
+                        recipient=em_to.strip(),
+                        subject=sub_txt,
+                        body=body_txt,
+                        actor=st.session_state.current_user["username"],
+                    )
+
+                b_em_test, b_em_send = st.columns(2, gap="small")
+                with b_em_test:
+                    if st.button("✉️ Send Test Email", use_container_width=True, key="em_test_btn"):
+                        st.session_state.last_email_resp = _dispatch_email(
+                            "SHADOW Test Email — Real SMTP Verification",
+                            (
+                                f"SHADOW Campus Energy Digital Twin\n"
+                                f"Test Email verified at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}.\n"
+                                f"Route: {em_channel}\n"
+                                f"Recipient: {em_to.strip()}\n"
+                                "Status: Real backend SMTP dispatch."
+                            ),
                         )
-                    else:
-                        res_em = send_real_email(
-                            smtp_host=str(email_cfg.get("smtp_host", "smtp.gmail.com")),
-                            smtp_port=int(email_cfg.get("smtp_port", 587)),
-                            smtp_user=str(email_cfg.get("smtp_username", "")),
-                            smtp_pass=str(email_cfg.get("smtp_password", "")),
-                            sender=str(email_cfg.get("sender_email", "")),
-                            recipient=em_to.strip(),
-                            subject=em_sub.strip(),
-                            body=em_body,
-                            actor=st.session_state.current_user["username"],
-                        )
-                    st.session_state.last_email_resp = res_em
+                with b_em_send:
+                    if st.button("🚀 Send Email Notification Now", type="primary", use_container_width=True, key="em_send_btn"):
+                        st.session_state.last_email_resp = _dispatch_email(em_sub.strip(), em_body)
 
         with em_c2:
             with st.container(border=True):
@@ -741,85 +748,234 @@ def render_energy_analysis_page() -> None:
 def render_energy_reports_page() -> None:
     render_page_header(
         "Energy Reports & CSV Exports",
-        "Export database-verified room inventory loads, potential energy waste events, occupancy logs, and SMS history.",
+        "Download Excel-ready CSV reports from actual SQLite database records with date, building, floor, and room filters.",
         badge_text="Audit Ready",
     )
 
     with get_session() as db:
-        buildings = {b.id: b for b in db.query(Building).all()}
+        buildings = {b.id: b for b in db.query(Building).order_by(Building.code).all()}
+        floors = {f.id: f for f in db.query(Floor).order_by(Floor.floor_number).all()}
         rooms = db.query(Room).order_by(Room.room_number).all()
         r_map = {r.id: r for r in rooms}
         waste_events = db.query(WasteEvent).order_by(WasteEvent.detected_at.desc()).all()
-        occ_events = db.query(OccupancyEvent).order_by(OccupancyEvent.detected_at.desc()).limit(200).all()
+        occ_events = db.query(OccupancyEvent).order_by(OccupancyEvent.detected_at.desc()).all()
+        dev_events = db.query(DeviceDetectionEvent).order_by(DeviceDetectionEvent.detected_at.desc()).all()
+        alerts_all = db.query(Alert).order_by(Alert.created_at.desc()).all()
         sms_logs = db.query(SmsMessageLog).order_by(SmsMessageLog.created_at.desc()).all()
+        email_logs = (
+            db.query(ActivityLog)
+            .filter(ActivityLog.action_type.in_(["EMAIL_LOCAL_SENT", "EMAIL_SMTP_SENT", "EMAIL_FAILED"]))
+            .order_by(ActivityLog.created_at.desc())
+            .all()
+        )
         room_loads = {r.id: get_room_estimated_load(db, r.id) for r in rooms}
+
+    today_d = date.today()
+    with st.container(border=True):
+        fc1, fc2, fc3, fc4, fc5 = st.columns(5, gap="small")
+        with fc1:
+            start_d = st.date_input("From Date", value=today_d - timedelta(days=30), key="rep_start_d")
+        with fc2:
+            end_d = st.date_input("To Date", value=today_d, key="rep_end_d")
+        with fc3:
+            b_opts = ["All"] + [f"Block {b.code}" for b in buildings.values()]
+            sel_b = st.selectbox("Building", b_opts, key="rep_b_filt")
+        with fc4:
+            fl_nums = sorted({f.floor_number for f in floors.values()})
+            sel_fl = st.selectbox("Floor", ["All"] + [f"Floor {n}" for n in fl_nums], key="rep_fl_filt")
+        with fc5:
+            sel_rm = st.selectbox("Room", ["All"] + [r.room_number for r in rooms], key="rep_rm_filt")
+
+    period_lbl = f"{start_d.isoformat()} to {end_d.isoformat()}"
+
+    def _room_matches(r_obj) -> bool:
+        if not r_obj:
+            return sel_b == "All" and sel_fl == "All" and sel_rm == "All"
+        if sel_b != "All":
+            bcode = buildings[r_obj.building_id].code if r_obj.building_id in buildings else ""
+            if f"Block {bcode}" != sel_b:
+                return False
+        if sel_fl != "All":
+            fnum = floors[r_obj.floor_id].floor_number if r_obj.floor_id in floors else -1
+            if f"Floor {fnum}" != sel_fl:
+                return False
+        if sel_rm != "All" and r_obj.room_number != sel_rm:
+            return False
+        return True
+
+    def _in_range(dt_val: datetime) -> bool:
+        d = dt_val.date()
+        return start_d <= d <= end_d
+
+    def _csv_bytes(df_in: pd.DataFrame) -> bytes:
+        return df_in.to_csv(index=False).encode("utf-8-sig")
+
+    filtered_rooms = [r for r in rooms if _room_matches(r)]
+    filtered_waste = [w for w in waste_events if _in_range(w.detected_at) and _room_matches(r_map.get(w.room_id))]
+    filtered_occ = [e for e in occ_events if _in_range(e.detected_at) and _room_matches(r_map.get(e.room_id))]
+    filtered_dev = [d for d in dev_events if _in_range(d.detected_at) and _room_matches(r_map.get(d.room_id))]
+    filtered_alerts = [a for a in alerts_all if _in_range(a.created_at) and _room_matches(r_map.get(a.room_id))]
+
+    waste_df = pd.DataFrame([
+        {
+            "Report_Period": period_lbl,
+            "Timestamp": w.detected_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "Building": f"Block {buildings[r_map[w.room_id].building_id].code}" if w.room_id in r_map and r_map[w.room_id].building_id in buildings else "?",
+            "Floor": floors[r_map[w.room_id].floor_id].floor_number if w.room_id in r_map and r_map[w.room_id].floor_id in floors else "?",
+            "Room": r_map[w.room_id].room_number if w.room_id in r_map else "?",
+            "Schedule_Status": w.timetable_status,
+            "Est_Load_kW (Estimated)": w.estimated_load_kw,
+            "Duration_Min": w.duration_minutes,
+            "Est_Waste_kWh (Estimated)": w.estimated_waste_kwh,
+            "Est_Cost_INR (Estimated)": w.estimated_cost_inr,
+            "Status": w.status,
+            "Data_Type": "Demonstration" if w.is_demonstration else "Live/Operational",
+        }
+        for w in filtered_waste
+    ])
 
     rooms_df = pd.DataFrame([
         {
+            "Report_Period": period_lbl,
+            "Updated_At": r.updated_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "Building": f"Block {buildings[r.building_id].code}" if r.building_id in buildings else "?",
+            "Floor": floors[r.floor_id].floor_number if r.floor_id in floors else "?",
             "Room": r.room_number,
-            "Block": buildings[r.building_id].code if r.building_id in buildings else "?",
-            "Occupancy": r.occupancy_status,
-            "People": r.last_people_count,
-            "Configured Devices": room_loads[r.id][2],
-            "Est Load (kW)": room_loads[r.id][1],
-            "Waste Status": r.waste_status,
+            "Room_Name": r.room_name,
+            "Occupancy_Status": r.occupancy_status,
+            "Last_People_Count": r.last_people_count,
+            "Configured_Devices": room_loads[r.id][2],
+            "Est_Load_kW (Estimated)": room_loads[r.id][1],
+            "Active_Est_Waste_kWh (Estimated)": round(sum(w.estimated_waste_kwh for w in filtered_waste if w.room_id == r.id and w.status == "ACTIVE"), 3),
+            "Waste_Status": r.waste_status,
             "Dataset": "Demo" if r.is_demo_data else "Live",
         }
-        for r in rooms
-    ])
-    waste_df = pd.DataFrame([
-        {
-            "ID": w.id,
-            "Room": r_map[w.room_id].room_number if w.room_id in r_map else "?",
-            "Schedule": w.timetable_status,
-            "Est Load (kW)": w.estimated_load_kw,
-            "Duration (min)": w.duration_minutes,
-            "Est Waste (kWh)": w.estimated_waste_kwh,
-            "Est Cost (Rs.)": w.estimated_cost_inr,
-            "Status": w.status,
-            "Timestamp": w.detected_at.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        for w in waste_events
-    ])
-    occ_df = pd.DataFrame([
-        {
-            "ID": e.id,
-            "Room": r_map[e.room_id].room_number if e.room_id in r_map else "?",
-            "People": e.detected_people_count,
-            "Status": e.occupancy_status,
-            "Model": e.model_used,
-            "Source": e.source_mode,
-            "Timestamp": e.detected_at.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        for e in occ_events
-    ])
-    sms_df = pd.DataFrame([
-        {
-            "ID": s.id,
-            "Recipient": s.recipient_number,
-            "Room": s.room_number,
-            "Type": s.message_type,
-            "Provider": s.provider_name,
-            "Msg ID": s.provider_message_id,
-            "Status": s.delivery_status,
-            "Timestamp": s.created_at.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        for s in sms_logs
+        for r in filtered_rooms
     ])
 
-    t1, t2, t3, t4 = st.tabs(["🏫 Room Load Report", "⚡ Waste Events Report", "🤖 Occupancy Log", "📱 SMS Dispatch Report"])
+    dev_df = pd.DataFrame([
+        {
+            "Report_Period": period_lbl,
+            "Timestamp": d.detected_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "Building": f"Block {buildings[r_map[d.room_id].building_id].code}" if d.room_id in r_map and r_map[d.room_id].building_id in buildings else "?",
+            "Floor": floors[r_map[d.room_id].floor_id].floor_number if d.room_id in r_map and r_map[d.room_id].floor_id in floors else "?",
+            "Room": r_map[d.room_id].room_number if d.room_id in r_map else "?",
+            "Total_Detected_Devices": d.total_detected,
+            "Counts_By_Category": d.counts_json,
+            "Operating_State_Summary": d.state_json,
+            "Avg_Confidence": d.avg_confidence,
+            "Model": d.model_used,
+            "Mode": "Demo" if d.is_demonstration else "Live",
+        }
+        for d in filtered_dev
+    ])
+
+    occ_df = pd.DataFrame([
+        {
+            "Report_Period": period_lbl,
+            "Timestamp": e.detected_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "Building": f"Block {buildings[r_map[e.room_id].building_id].code}" if e.room_id in r_map and r_map[e.room_id].building_id in buildings else "?",
+            "Floor": floors[r_map[e.room_id].floor_id].floor_number if e.room_id in r_map and r_map[e.room_id].floor_id in floors else "?",
+            "Room": r_map[e.room_id].room_number if e.room_id in r_map else "?",
+            "People_Count": e.detected_people_count,
+            "Occupancy_Status": e.occupancy_status,
+            "Confidence": e.confidence,
+            "Model": e.model_used,
+            "Source": e.source_mode,
+        }
+        for e in filtered_occ
+    ])
+
+    summary_rows = []
+    daily_buckets = {}
+    monthly_buckets = {}
+    for w in filtered_waste:
+        dk = w.detected_at.strftime("%Y-%m-%d")
+        mk = w.detected_at.strftime("%Y-%m")
+        daily_buckets.setdefault(dk, {"kwh": 0.0, "cost": 0.0, "mins": 0.0, "events": 0})
+        daily_buckets[dk]["kwh"] += float(w.estimated_waste_kwh or 0.0)
+        daily_buckets[dk]["cost"] += float(w.estimated_cost_inr or 0.0)
+        daily_buckets[dk]["mins"] += float(w.duration_minutes or 0.0)
+        daily_buckets[dk]["events"] += 1
+        monthly_buckets.setdefault(mk, {"kwh": 0.0, "cost": 0.0, "mins": 0.0, "events": 0})
+        monthly_buckets[mk]["kwh"] += float(w.estimated_waste_kwh or 0.0)
+        monthly_buckets[mk]["cost"] += float(w.estimated_cost_inr or 0.0)
+        monthly_buckets[mk]["mins"] += float(w.duration_minutes or 0.0)
+        monthly_buckets[mk]["events"] += 1
+    for p, vals in sorted(daily_buckets.items()):
+        summary_rows.append({"Granularity": "Daily", "Period": p, "Events": vals["events"], "Waste_Duration_Min": round(vals["mins"], 1), "Est_Waste_kWh (Estimated)": round(vals["kwh"], 3), "Est_Cost_INR (Estimated)": round(vals["cost"], 2), "Filter_Scope": f"{sel_b} / {sel_fl} / {sel_rm}"})
+    for p, vals in sorted(monthly_buckets.items()):
+        summary_rows.append({"Granularity": "Monthly", "Period": p, "Events": vals["events"], "Waste_Duration_Min": round(vals["mins"], 1), "Est_Waste_kWh (Estimated)": round(vals["kwh"], 3), "Est_Cost_INR (Estimated)": round(vals["cost"], 2), "Filter_Scope": f"{sel_b} / {sel_fl} / {sel_rm}"})
+    summary_df = pd.DataFrame(summary_rows)
+
+    notif_rows = [
+        {
+            "Report_Period": period_lbl,
+            "Timestamp": a.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "Channel": "Alert",
+            "Code_or_Target": a.alert_code,
+            "Building": f"Block {a.building_code}",
+            "Room": a.room_number,
+            "Est_Waste_kWh (Estimated)": a.estimated_waste_kwh,
+            "Status": f"SMS={a.sms_status}, Ack={a.is_acknowledged}",
+            "Detail": a.message,
+        }
+        for a in filtered_alerts
+    ]
+    for s in sms_logs:
+        if _in_range(s.created_at):
+            notif_rows.append({
+                "Report_Period": period_lbl,
+                "Timestamp": s.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                "Channel": f"SMS ({s.provider_name})",
+                "Code_or_Target": s.recipient_number,
+                "Building": sel_b,
+                "Room": s.room_number or "—",
+                "Est_Waste_kWh (Estimated)": None,
+                "Status": s.delivery_status,
+                "Detail": s.message_body,
+            })
+    for e in email_logs:
+        if _in_range(e.created_at):
+            notif_rows.append({
+                "Report_Period": period_lbl,
+                "Timestamp": e.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                "Channel": "Email",
+                "Code_or_Target": e.target_entity,
+                "Building": sel_b,
+                "Room": "—",
+                "Est_Waste_kWh (Estimated)": None,
+                "Status": e.action_type,
+                "Detail": e.detail,
+            })
+    notif_df = pd.DataFrame(notif_rows)
+
+    t1, t2, t3, t4, t5, t6 = st.tabs([
+        "⚡ Energy Wastage",
+        "🏫 Room-Wise Energy",
+        "🔌 Device Detection",
+        "🤖 Occupancy",
+        "📅 Daily & Monthly",
+        "🔔 Alerts & Notifications",
+    ])
     with t1:
-        st.dataframe(rooms_df, use_container_width=True, hide_index=True)
-        st.download_button("⬇ Export Rooms Report (CSV)", rooms_df.to_csv(index=False).encode(), "shadow_rooms_report.csv", "text/csv", type="primary")
-    with t2:
         st.dataframe(waste_df, use_container_width=True, hide_index=True)
-        st.download_button("⬇ Export Waste Events (CSV)", waste_df.to_csv(index=False).encode(), "shadow_waste_events.csv", "text/csv", type="primary")
+        st.download_button("⬇ Download CSV — Energy Wastage", _csv_bytes(waste_df), "shadow_energy_wastage_report.csv", "text/csv", type="primary", key="csv_dl_waste")
+    with t2:
+        st.dataframe(rooms_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Download CSV — Room-Wise Energy", _csv_bytes(rooms_df), "shadow_room_wise_energy.csv", "text/csv", type="primary", key="csv_dl_rooms")
     with t3:
-        st.dataframe(occ_df, use_container_width=True, hide_index=True)
-        st.download_button("⬇ Export Occupancy History (CSV)", occ_df.to_csv(index=False).encode(), "shadow_occupancy_history.csv", "text/csv", type="primary")
+        st.dataframe(dev_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Download CSV — Device Detection", _csv_bytes(dev_df), "shadow_device_detection_report.csv", "text/csv", type="primary", key="csv_dl_devices")
     with t4:
-        st.dataframe(sms_df, use_container_width=True, hide_index=True)
-        st.download_button("⬇ Export SMS History (CSV)", sms_df.to_csv(index=False).encode(), "shadow_sms_history.csv", "text/csv", type="primary")
+        st.dataframe(occ_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Download CSV — Occupancy", _csv_bytes(occ_df), "shadow_occupancy_report.csv", "text/csv", type="primary", key="csv_dl_occ")
+    with t5:
+        st.dataframe(summary_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Download CSV — Daily & Monthly Summary", _csv_bytes(summary_df), "shadow_daily_monthly_energy_summary.csv", "text/csv", type="primary", key="csv_dl_summary")
+    with t6:
+        st.dataframe(notif_df, use_container_width=True, hide_index=True)
+        st.download_button("⬇ Download CSV — Alerts & Notifications", _csv_bytes(notif_df), "shadow_alert_notification_history.csv", "text/csv", type="primary", key="csv_dl_notif")
 
 
 def render_energy_score_page() -> None:

@@ -324,6 +324,23 @@ class ActivityLog(Base):
     created_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
 
 
+class DeviceDetectionEvent(Base):
+    __tablename__ = "device_detection_events"
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id", ondelete="CASCADE"), nullable=False)
+    camera_id = Column(Integer, ForeignKey("cameras.id", ondelete="SET NULL"), nullable=True)
+    total_detected = Column(Integer, default=0, nullable=False)
+    counts_json = Column(Text, default="{}", nullable=False)
+    state_json = Column(Text, default="{}", nullable=False)
+    avg_confidence = Column(Float, default=0.0, nullable=False)
+    model_used = Column(String(96), default="YOLOv8n", nullable=False)
+    is_demonstration = Column(Boolean, default=False, nullable=False)
+    detected_at = Column(DateTime, default=datetime.now, nullable=False, index=True)
+
+    room = relationship("Room")
+    camera = relationship("Camera")
+
+
 class SystemSetting(Base):
     __tablename__ = "system_settings"
     key = Column(String(80), primary_key=True)

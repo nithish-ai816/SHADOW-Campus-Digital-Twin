@@ -10,6 +10,7 @@ SHADOW - Campus Digital Twin & Structural Management Pages:
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -20,14 +21,17 @@ from shadow_core.database import (
     Alert,
     Building,
     Camera,
+    DeviceDetectionEvent,
     ElectricalDevice,
     Floor,
+    OccupancyEvent,
     Room,
     SmsMessageLog,
     TimetableEntry,
     WasteEvent,
     get_room_estimated_load,
     get_session,
+    get_setting,
     log_activity,
 )
 from shadow_core.sms_service import sms_service
@@ -52,7 +56,9 @@ def render_dashboard_page() -> None:
         rooms = db.query(Room).order_by(Room.room_number).all()
         alerts = db.query(Alert).order_by(Alert.created_at.desc()).limit(10).all()
         unread_alerts = db.query(Alert).filter_by(is_read=False).count()
-        waste_events = db.query(WasteEvent).order_by(WasteEvent.detected_at.desc()).limit(25).all()
+        waste_events = db.query(WasteEvent).order_by(WasteEvent.detected_at.desc()).all()
+        occ_events_all = db.query(OccupancyEvent).order_by(OccupancyEvent.detected_at.desc()).limit(500).all()
+        latest_dev_ev = db.query(DeviceDetectionEvent).order_by(DeviceDetectionEvent.detected_at.desc()).first()
         sms_logs = db.query(SmsMessageLog).order_by(SmsMessageLog.created_at.desc()).limit(10).all()
         logs = db.query(ActivityLog).order_by(ActivityLog.created_at.desc()).limit(8).all()
 
@@ -67,6 +73,34 @@ def render_dashboard_page() -> None:
     empty_rooms = sum(1 for r in rooms if r.occupancy_status == "EMPTY")
     waste_rooms = sum(1 for r in rooms if r.waste_status == "POTENTIAL_WASTE")
     total_waste_kwh = round(sum(w.estimated_waste_kwh for w in waste_events if w.status == "ACTIVE"), 2)
+
+    # DB-derived sensorless energy dashboard figures (strictly estimated, no physical meters)
+    now_dt = datetime.now()
+    today_dt = now_dt.date()
+    tariff_rate = float(get_setting("tariff_rate_inr", "0") or 0.0)
+    confirm_sec = max(2.0, float(get_setting("confirmation_interval_sec", "10") or 10.0))
+    est_current_load_kw = round(
+        sum(room_loads[r.id][0] for r in rooms if r.occupancy_status == "OCCUPIED" or r.waste_status == "POTENTIAL_WASTE"),
+        2,
+    )
+    active_waste_dur_min = round(sum(w.duration_minutes for w in waste_events if w.status == "ACTIVE"), 1)
+    daily_waste_kwh = round(
+        sum(w.estimated_waste_kwh for w in waste_events if w.detected_at.date() == today_dt), 2
+    )
+    monthly_waste_kwh = round(
+        sum(
+            w.estimated_waste_kwh
+            for w in waste_events
+            if w.detected_at.year == now_dt.year and w.detected_at.month == now_dt.month
+        ),
+        2,
+    )
+    est_waste_cost_inr = round(
+        sum(w.estimated_cost_inr for w in waste_events if w.status == "ACTIVE")
+        if any(w.status == "ACTIVE" for w in waste_events)
+        else (daily_waste_kwh * tariff_rate),
+        2,
+    )
 
     # Demonstration vs Live Telemetry Clarity Banner
     st.info(
@@ -128,45 +162,118 @@ def render_dashboard_page() -> None:
                         unsafe_allow_html=True,
                     )
 
-        st.markdown("#### 📈 Room-wise Estimated Connected Load vs Potential Waste")
-        if rooms:
-            r_labels = [r.room_number for r in rooms]
-            r_kws = [room_loads[r.id][0] for r in rooms]
-            r_colors = ["#ff5269" if r.waste_status == "POTENTIAL_WASTE" else "#35d69a" for r in rooms]
+        st.markdown("#### ⚡ Energy Chart — Estimated Consumption vs Potential Wastage (Sensorless)")
+        cost_txt = f"₹{est_waste_cost_inr:,.2f}" if tariff_rate > 0 else "Tariff unconfigured"
+        st.caption(
+            f"**Estimated Metrics (No Physical Meters):** Current Load: `{est_current_load_kw:.2f} kW` · "
+            f"Active Waste: `{total_waste_kwh:.2f} kWh` (`{active_waste_dur_min:.0f} min`) · "
+            f"Daily Waste: `{daily_waste_kwh:.2f} kWh` · Monthly Waste: `{monthly_waste_kwh:.2f} kWh` · "
+            f"Est. Cost: `{cost_txt}`"
+        )
+        trend_res = st.radio(
+            "Trend Period",
+            ["Daily", "Weekly", "Monthly"],
+            horizontal=True,
+            key="dash_energy_trend_res",
+        )
+
+        def _period_key(dt_val: datetime) -> str:
+            if trend_res == "Daily":
+                return dt_val.strftime("%Y-%m-%d")
+            if trend_res == "Weekly":
+                iso = dt_val.isocalendar()
+                return f"{iso.year}-W{iso.week:02d}"
+            return dt_val.strftime("%Y-%m")
+
+        waste_by_p = {}
+        est_cons_by_p = {}
+        for w in waste_events:
+            pk = _period_key(w.detected_at)
+            waste_by_p[pk] = waste_by_p.get(pk, 0.0) + float(w.estimated_waste_kwh or 0.0)
+            est_cons_by_p[pk] = est_cons_by_p.get(pk, 0.0) + float(w.estimated_waste_kwh or 0.0)
+
+        sample_hours = confirm_sec / 3600.0
+        for occ in occ_events_all:
+            pk = _period_key(occ.detected_at)
+            r_kw = room_loads.get(occ.room_id, (0.0, 0))[0]
+            if occ.occupancy_status == "OCCUPIED" and r_kw > 0:
+                est_cons_by_p[pk] = est_cons_by_p.get(pk, 0.0) + (r_kw * sample_hours)
+
+        periods = sorted(set(waste_by_p.keys()) | set(est_cons_by_p.keys()))
+        if periods:
+            cons_vals = [round(est_cons_by_p.get(p, 0.0), 3) for p in periods]
+            waste_vals = [round(waste_by_p.get(p, 0.0), 3) for p in periods]
             fig = go.Figure(
                 data=[
                     go.Bar(
-                        x=r_labels,
-                        y=r_kws,
-                        marker_color=r_colors,
-                        hovertemplate="Room %{x}<br>Est. Load: %{y:.2f} kW<extra></extra>",
-                    )
+                        name="Est. Consumption (kWh)",
+                        x=periods,
+                        y=cons_vals,
+                        marker_color="#54d6e8",
+                        hovertemplate="%{x}<br>Est. Consumption: %{y:.2f} kWh<extra></extra>",
+                    ),
+                    go.Bar(
+                        name="Potential Waste (kWh)",
+                        x=periods,
+                        y=waste_vals,
+                        marker_color="#ff5269",
+                        hovertemplate="%{x}<br>Potential Waste: %{y:.2f} kWh<extra></extra>",
+                    ),
                 ]
             )
             fig.update_layout(
+                barmode="group",
                 height=280,
                 margin=dict(l=10, r=10, t=12, b=10),
                 paper_bgcolor="#081a2e",
                 plot_bgcolor="#040d18",
                 font=dict(color="#cfe3f7", size=11),
-                yaxis=dict(title="Estimated Load (kW)", gridcolor="#143d5d"),
-                xaxis=dict(title="Room Number"),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                yaxis=dict(title="Estimated Energy (kWh)", gridcolor="#143d5d"),
+                xaxis=dict(title=f"{trend_res} Period (Database Records)"),
             )
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("No database energy or occupancy events recorded yet for Energy Chart trends.")
 
     with col_r:
         st.markdown("#### 📹 Live Camera & YOLO Status")
         cam_status = cam_snap["connection_status"]
         cam_people = cam_snap["analysis"]["people_count"] if cam_snap["analysis"] else "—"
+        live_dev_sum = (cam_snap["analysis"] or {}).get("detected_devices_summary", {})
+        if live_dev_sum and cam_snap.get("analysis"):
+            d_total = int(live_dev_sum.get("total_detected", 0))
+            d_cats = live_dev_sum.get("counts_by_category", {})
+            d_states = live_dev_sum.get("state_counts", {})
+            d_conf = int(float(live_dev_sum.get("avg_confidence", 0.0)) * 100)
+            d_upd = live_dev_sum.get("last_updated", "Never")
+        elif latest_dev_ev is not None:
+            d_total = int(latest_dev_ev.total_detected or 0)
+            try:
+                d_cats = json.loads(latest_dev_ev.counts_json or "{}")
+                d_states = json.loads(latest_dev_ev.state_json or "{}")
+            except Exception:
+                d_cats, d_states = {}, {}
+            d_conf = int(float(latest_dev_ev.avg_confidence or 0.0) * 100)
+            d_upd = latest_dev_ev.detected_at.strftime("%Y-%m-%d %H:%M:%S")
+        else:
+            d_total, d_cats, d_states, d_conf, d_upd = 0, {}, {}, 0, "No detections yet"
+
+        cat_line = ", ".join(f"{k}: {v}" for k, v in d_cats.items()) if d_cats else "None in frame"
         st.markdown(
             f'<div class="shadow-card">'
             f'<div style="display:flex;justify-content:space-between;align-items:center">'
             f'<b>{cam_snap["camera_name"]} (Room {cam_snap["room_number"]})</b>'
             f'{status_pill(cam_status)}'
             f'</div>'
-            f'<div style="font-size:12.5px;color:#a2cbef;margin-top:8px">'
+            f'<div style="font-size:12.5px;color:#a2cbef;margin-top:8px;line-height:1.65">'
             f'Model: <b>{cam_snap["model_used"]}</b><br>'
-            f'Detected People: <b>{cam_people}</b> · Frames Captured: <b>{cam_snap["frames_captured"]}</b>'
+            f'Detected People: <b>{cam_people}</b> · Frames Captured: <b>{cam_snap["frames_captured"]}</b><br>'
+            f'<span style="color:#54d6e8;font-weight:700">ELECTRICAL DEVICES DETECTED: {d_total}</span> '
+            f'(Conf: <b>{d_conf}%</b>)<br>'
+            f'<span style="font-size:11.5px;color:#cfe3f7">Categories: {cat_line} · '
+            f'State: ON={d_states.get("ON", 0)} / OFF={d_states.get("OFF", 0)} / UNK={d_states.get("UNKNOWN", 0)}<br>'
+            f'Last Device Update: {d_upd}</span>'
             f'</div></div>',
             unsafe_allow_html=True,
         )
