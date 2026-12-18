@@ -1,0 +1,1 @@
+"""SHADOW Core Architecture Package."""

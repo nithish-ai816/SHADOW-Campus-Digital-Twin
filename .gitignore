@@ -4,20 +4,36 @@ __pycache__/
 *$py.class
 *.so
 
-# Streamlit secrets (Do not expose private passwords on GitHub)
+# Environment & Private Credentials (NEVER commit to GitHub)
+.env
+.env.local
 .streamlit/secrets.toml
+.shadow_init_admin.txt
+
+# Local Database & Backups (Do not commit sensitive local records)
+*.db
+*.sqlite
+*.sqlite3
+backups/
+
+# AI Model Weights (Large binaries downloaded automatically if absent)
+models/*.pt
+*.pt
+*.onnx
+*.weights
 
 # Environment & Virtual environments
-.env
 .venv
 env/
 venv/
 ENV/
 
-# Temporary / Scratch test files
+# Temporary / Scratch / Private Footage
 test.mp4
 test.webm
 test_sample.webp
+uploads/
+*.backup
 
 # Operating system files
 .DS_Store

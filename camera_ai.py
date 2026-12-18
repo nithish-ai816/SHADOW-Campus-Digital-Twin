@@ -8,15 +8,41 @@ IMPORTANT: Strictly estimation-based. Does not use direct electrical energy sens
 or facial recognition.
 """
 
+import os
 import time
 import math
 from datetime import datetime
+from pathlib import Path
 from typing import Dict, Any, List, Tuple, Optional
 import numpy as np
 import cv2
 
+try:
+    from ultralytics import YOLO as _UltralyticsYOLO
+except Exception:
+    _UltralyticsYOLO = None
+
+
 class CameraAIEngine:
-    def __init__(self):
+    def __init__(self, weights_path: Optional[str] = None, conf_threshold: float = 0.40):
+        base_dir = Path(__file__).resolve().parent
+        default_weights = base_dir / "models" / "yolov8n.pt"
+        self.weights_path = Path(weights_path) if weights_path else default_weights
+        self.conf_threshold = float(conf_threshold)
+
+        # Load real YOLO model if available
+        self.yolo_model = None
+        self.yolo_error: Optional[str] = None
+        self.model_used: str = "OpenCV Fallback"
+        if _UltralyticsYOLO is not None:
+            try:
+                target = str(self.weights_path) if self.weights_path.exists() else "yolov8n.pt"
+                self.yolo_model = _UltralyticsYOLO(target)
+                self.model_used = "YOLOv8n (person-class)"
+            except Exception as exc:
+                self.yolo_model = None
+                self.yolo_error = str(exc)
+
         # Gracefully handle HOGDescriptor if present in OpenCV build
         self.hog = None
         if hasattr(cv2, "HOGDescriptor"):
@@ -47,10 +73,13 @@ class CameraAIEngine:
         configured_lights: int = 6,
         configured_projector: int = 1,
         configured_ac: int = 1,
-        force_scenario: Optional[str] = None
+        force_scenario: Optional[str] = None,
+        conf_threshold: Optional[float] = None,
+        real_camera_mode: bool = False,
     ) -> Dict[str, Any]:
         """
         Analyzes a single camera frame for occupants and appliances.
+        When real_camera_mode=True or force_scenario=None, runs YOLOv8n person detection.
         Returns detection statistics, bounding boxes, state change flags, and confidence.
         """
         t_start = time.time()
@@ -58,21 +87,25 @@ class CameraAIEngine:
         timestamp_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
         h, w = frame.shape[:2]
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        active_conf = float(conf_threshold if conf_threshold is not None else self.conf_threshold)
 
         boxes: List[Dict[str, Any]] = []
 
         # 1. PERSON / OCCUPANCY DETECTION
         people_count = 0
         people_conf_sum = 0.0
+        detector_label = self.model_used
 
         if force_scenario == "waste_scenario":
-            # Explicitly empty room with active appliances
+            # Explicitly empty room with active appliances (demo/test scenario)
             people_count = 0
             people_confidence = 0.95
+            detector_label = "Demonstration Scenario (Empty)"
         elif force_scenario == "occupied_class":
-            # Classroom in session
+            # Classroom in session (demo/test scenario)
             people_count = 18
             people_confidence = 0.92
+            detector_label = "Demonstration Scenario (Occupied)"
             for row, dy in enumerate([140, 215, 290]):
                 for col, dx in enumerate([110, 250, 390, 530]):
                     if len(boxes) < 18:
@@ -82,42 +115,56 @@ class CameraAIEngine:
                             "class": "person",
                             "confidence": round(0.88 + (0.01 * (len(boxes) % 8)), 2),
                             "status": "Seated",
-                            "color": "#35d69a"
+                            "color": "#10b981"
                         })
         else:
-            # Automatic CV Detection
+            # Real Computer Vision Detection (YOLO person-class primary)
             detected_rects = []
-            if self.hog is not None:
+            if self.yolo_model is not None:
+                detector_label = "YOLOv8n (person-class)"
+                yolo_res = self.yolo_model.predict(
+                    source=frame,
+                    classes=[0],  # COCO class 0: person
+                    conf=active_conf,
+                    verbose=False,
+                )
+                if yolo_res and len(yolo_res) > 0 and yolo_res[0].boxes is not None:
+                    for b in yolo_res[0].boxes:
+                        xyxy = b.xyxy[0].tolist()
+                        cf = float(b.conf[0].item())
+                        x1, y1, x2, y2 = int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3])
+                        detected_rects.append((x1, y1, max(1, x2 - x1), max(1, y2 - y1), cf))
+            elif self.hog is not None:
+                detector_label = "OpenCV HOG-SVM"
                 scale = 480.0 / max(w, h) if max(w, h) > 480 else 1.0
                 resized = cv2.resize(gray, (int(w * scale), int(h * scale))) if scale < 1.0 else gray
-                rects, weights = self.hog.detectMultiScale(resized, winStride=(8, 8), padding=(4, 4), scale=1.05)
-                for i, (rx, ry, rw, rh) in enumerate(rects):
-                    detected_rects.append((int(rx/scale), int(ry/scale), int(rw/scale), int(rh/scale), 0.88))
+                rects, _ = self.hog.detectMultiScale(resized, winStride=(8, 8), padding=(4, 4), scale=1.05)
+                for (rx, ry, rw, rh) in rects:
+                    detected_rects.append((int(rx/scale), int(ry/scale), int(rw/scale), int(rh/scale), 0.85))
             else:
-                # Robust silhouette / contour analysis in classroom seating area (lower 65% of room)
+                detector_label = "OpenCV Silhouette Fallback"
                 seating_roi = gray[int(h * 0.35):, :]
                 blur = cv2.GaussianBlur(seating_roi, (5, 5), 0)
                 thresh = cv2.adaptiveThreshold(blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 11, 2)
                 contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                 for cnt in contours:
                     area = cv2.contourArea(cnt)
-                    # Filter for person/torso-sized contours
-                    if 1200 < area < 25000:
+                    if 1800 < area < 25000:
                         bx, by, bw, bh = cv2.boundingRect(cnt)
                         aspect = float(bh) / max(1, bw)
-                        if 1.0 < aspect < 3.2:
-                            detected_rects.append((bx, int(h * 0.35) + by, bw, bh, 0.85))
+                        if 1.1 < aspect < 3.0:
+                            detected_rects.append((bx, int(h * 0.35) + by, bw, bh, 0.78))
 
             for (orig_x, orig_y, orig_w, orig_h, conf) in detected_rects[:40]:
                 people_count += 1
                 people_conf_sum += conf
                 boxes.append({
                     "box": [orig_x, orig_y, orig_x + orig_w, orig_y + orig_h],
-                    "label": f"Person #{people_count}",
+                    "label": f"Person #{people_count} ({int(conf*100)}%)",
                     "class": "person",
                     "confidence": round(conf, 2),
                     "status": "Detected",
-                    "color": "#35d69a"
+                    "color": "#10b981"
                 })
 
             if people_count > 0:
@@ -315,6 +362,8 @@ class CameraAIEngine:
             "people_count": people_count,
             "occupancy_status": occupancy_status,
             "occupancy_confidence": people_confidence,
+            "model_used": detector_label,
+            "real_camera_mode": real_camera_mode,
             "fans": {
                 "total": num_fans,
                 "on": fans_on,
@@ -339,22 +388,21 @@ class CameraAIEngine:
                 "off": configured_ac - ac_on,
                 "confidence": 0.86
             },
-            "detection_boxes": boxes,
+            "detection_boxes": [b for b in boxes if (not real_camera_mode or b["class"] == "person")],
             "occupancy_changed": occupancy_changed,
             "appliances_changed": appliances_changed,
             "change_events": change_events,
             "history": hist,
             "latency_ms": latency_ms,
             "is_estimated": True,  # Non-negotiable requirement
-            "method": "Computer Vision AI (Non-Intrusive, No Facial Recognition, No direct sensors)"
+            "method": f"{detector_label} (Non-Intrusive, No Facial Recognition, No direct sensors)"
         }
         return result
 
     def draw_annotations(self, frame: np.ndarray, analysis: Dict[str, Any]) -> np.ndarray:
         """
         Overlays detection boxes, labels, confidence scores, and safety disclaimers
-        onto the video frame matching high-security campus CCTV surveillance aesthetic
-        (Identified green badges, Unknown red badges, face/head target sub-boxes, and HUD).
+        onto the video frame (strictly privacy-preserving: person class only, no facial recognition).
         """
         annotated = frame.copy()
         h, w = annotated.shape[:2]
@@ -368,40 +416,18 @@ class CameraAIEngine:
 
             if cls == "person":
                 person_idx += 1
-                # Alternate or assign Identified (Green) vs Unknown (Red) matching surveillance photo
-                is_identified = (person_idx % 3 != 0)
-                box_color = (50, 225, 60) if is_identified else (45, 45, 235)
-                badge_title = "Identified" if is_identified else "Unknown"
-                
-                # 1. Outer Body Bounding Box
+                box_color = (129, 185, 16)  # BGR Emerald Green (#10B981)
+                badge_title = f"Person #{person_idx} ({int(conf * 100)}%)"
+
                 cv2.rectangle(annotated, (x1, y1), (x2, y2), box_color, 2)
-                
-                # 2. Header Badge Tab (Solid green/red with white text)
                 badge_h = 22
                 badge_top = max(0, y1 - badge_h)
-                cv2.rectangle(annotated, (x1, badge_top), (x2, y1), box_color, -1)
-                
-                # Centered white label
-                (tw, th), _ = cv2.getTextSize(badge_title, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
-                tx = x1 + max(2, (x2 - x1 - tw) // 2)
-                ty = y1 - 6
-                cv2.putText(annotated, badge_title, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
-                
-                # 3. Inner Head / Face Target Box (Matching photo)
-                head_w = max(16, int((x2 - x1) * 0.46))
-                head_h = max(18, int((y2 - y1) * 0.22))
-                head_x1 = x1 + int((x2 - x1 - head_w) / 2)
-                head_y1 = y1 + max(4, int((y2 - y1) * 0.08))
-                head_x2 = head_x1 + head_w
-                head_y2 = head_y1 + head_h
-                cv2.rectangle(annotated, (head_x1, head_y1), (head_x2, head_y2), box_color, 1)
-                
-                # 4. Corner bracket accents
-                c_len = min(12, int((x2 - x1) * 0.15))
-                # Top-left corner
+                cv2.rectangle(annotated, (x1, badge_top), (max(x2, x1 + 135), y1), box_color, -1)
+                cv2.putText(annotated, badge_title, (x1 + 6, y1 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
+
+                c_len = min(14, max(6, int((x2 - x1) * 0.14)))
                 cv2.line(annotated, (x1, y1), (x1 + c_len, y1), (255, 255, 255), 2)
                 cv2.line(annotated, (x1, y1), (x1, y1 + c_len), (255, 255, 255), 2)
-                # Bottom-right corner
                 cv2.line(annotated, (x2, y2), (x2 - c_len, y2), (255, 255, 255), 2)
                 cv2.line(annotated, (x2, y2), (x2, y2 - c_len), (255, 255, 255), 2)
 

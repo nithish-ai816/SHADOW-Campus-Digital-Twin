@@ -1,0 +1,703 @@
+"""
+SHADOW - Operations, Energy-Waste Engine, Alerts, SMS Message Center,
+Dry-Run Shutdown Control, Analytics & Settings Pages.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+from shadow_core.camera_service import get_camera_manager
+from shadow_core.database import (
+    Alert,
+    Building,
+    Camera,
+    OccupancyEvent,
+    Room,
+    ShutdownRequest,
+    SmsMessageLog,
+    SmsRecipient,
+    WasteEvent,
+    create_db_backup,
+    get_room_estimated_load,
+    get_session,
+    get_setting,
+    set_setting,
+)
+from shadow_core.shutdown_service import shutdown_service
+from shadow_core.sms_service import (
+    format_waste_alert_sms,
+    get_provider_pricing_analysis,
+    sms_service,
+)
+from shadow_core.waste_engine_db import waste_detector
+from shadow_ui.auth_pages import has_permission
+from shadow_ui.theme import render_page_header, status_pill
+from test_suite import ShadowTestSuite
+
+
+# =====================================================================
+# 11. ENERGY-WASTE DETECTION PAGE
+# =====================================================================
+def render_waste_detection_page() -> None:
+    render_page_header(
+        "Energy-Waste Detection Engine",
+        "Automated rule engine combining Camera AI occupancy, local-time Timetable, and inventory-estimated load: E_waste ≈ P_est × T.",
+        badge_text="Core Intelligence",
+    )
+
+    st.info(
+        "Formula: **E_waste ≈ P_est (kW) × T (hours)**. Example (Room 302 Demo): `2.4 kW × (18 / 60) h = 0.72 kWh`. "
+        "This is an **estimated potential energy waste** value, not a physical utility meter reading."
+    )
+
+    with get_session() as db:
+        rooms = db.query(Room).order_by(Room.room_number).all()
+        buildings = {b.id: b for b in db.query(Building).all()}
+        cameras = {c.room_id: c for c in db.query(Camera).all()}
+        waste_events = db.query(WasteEvent).order_by(WasteEvent.detected_at.desc()).limit(25).all()
+        r_map = {r.id: r.room_number for r in rooms}
+        room_loads = {r.id: get_room_estimated_load(db, r.id) for r in rooms}
+
+    c1, c2 = st.columns([1.2, 1.3], gap="medium")
+    with c1:
+        with st.container(border=True):
+            st.markdown("#### ⚡ Run Waste Evaluation on Room")
+            r_nums = [r.room_number for r in rooms]
+            def_i = r_nums.index("302") if "302" in r_nums else 0
+            sel_r = st.selectbox("Target Room", r_nums, index=def_i, key="wd_room_sel")
+            use_live_cam = st.checkbox("Use Live Camera Manager State (if connected)", value=True, key="wd_use_cam")
+            dur_override = st.number_input(
+                "Simulated Empty Duration (min) — leave 0 to use real timer",
+                min_value=0.0,
+                max_value=240.0,
+                value=18.0 if sel_r == "302" else 0.0,
+                step=1.0,
+                key="wd_dur_ov",
+            )
+            send_sms_now = st.checkbox("Trigger Real SMS Alert if Waste Threshold Exceeded", value=False, key="wd_trig_sms")
+            mark_demo = st.checkbox("Tag Result as Demonstration Data", value=(sel_r == "302"), key="wd_is_demo")
+
+            if st.button("▶ Execute Waste-Detection Algorithm", type="primary", use_container_width=True, key="wd_run_btn"):
+                cam_snap = get_camera_manager().get_snapshot()
+                if use_live_cam and cam_snap["room_number"] == sel_r and cam_snap["connection_status"] == "CONNECTED" and cam_snap["analysis"]:
+                    cam_ok = True
+                    occ_cnt = int(cam_snap["analysis"]["people_count"])
+                else:
+                    rm_db = next(r for r in rooms if r.room_number == sel_r)
+                    cam_db = cameras.get(rm_db.id)
+                    if mark_demo:
+                        cam_ok = True
+                        occ_cnt = 0
+                    elif not cam_db or cam_db.connection_status in ("UNAVAILABLE", "ERROR"):
+                        cam_ok = False
+                        occ_cnt = None
+                    else:
+                        cam_ok = True
+                        occ_cnt = rm_db.last_people_count
+
+                res = waste_detector.evaluate_room(
+                    room_number=sel_r,
+                    camera_connected=cam_ok,
+                    occupancy_count=occ_cnt,
+                    trigger_sms=send_sms_now,
+                    duration_override_min=dur_override if dur_override > 0 else None,
+                    is_demonstration=mark_demo,
+                )
+                st.session_state.last_wd_result = res
+                st.rerun()
+
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### 🔍 Algorithm Decision Output")
+            res = st.session_state.get("last_wd_result")
+            if res:
+                st.markdown(f"**Room {res.get('room_number')} (Block {res.get('building_code')})** {status_pill(res.get('waste_status', ''))}", unsafe_allow_html=True)
+                st.write(f"- **Occupancy:** `{res.get('occupancy_status')}` ({res.get('occupancy_count')} people)")
+                tt = res.get("timetable", {})
+                st.write(f"- **Timetable:** `{tt.get('status_label', 'No Class')}`")
+                st.write(f"- **Configured Devices:** `{res.get('configured_devices', 0)}` · **Estimated Load:** `{res.get('estimated_load_kw', 0):.2f} kW`")
+                st.write(f"- **Duration:** `{res.get('duration_minutes', 0):.1f} min` · **Est. Potential Waste:** `{res.get('estimated_waste_kwh', 0):.2f} kWh`")
+                st.info(res.get("note", ""))
+                if res.get("sms_results"):
+                    st.json(res["sms_results"])
+            else:
+                st.caption("Select Room 302 (or any room) and click **Execute Waste-Detection Algorithm** to verify rules live.")
+
+    st.markdown("#### 📊 Current Room Waste States")
+    st.dataframe(
+        pd.DataFrame([
+            {
+                "Room": r.room_number,
+                "Block": buildings[r.building_id].code if r.building_id in buildings else "?",
+                "Occupancy": f"{r.occupancy_status} ({r.last_people_count})",
+                "Devices": room_loads[r.id][2],
+                "Est. Load (kW)": room_loads[r.id][1],
+                "Waste Status": r.waste_status,
+                "Data Tag": "Demonstration" if r.is_demo_data else "Live/Operational",
+            }
+            for r in rooms
+        ]),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.markdown("#### 📜 Persisted Waste Events History")
+    if waste_events:
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "ID": w.id,
+                    "Room": r_map.get(w.room_id, "?"),
+                    "Occupancy": w.occupancy_count,
+                    "Schedule": w.timetable_status,
+                    "Load (kW)": w.estimated_load_kw,
+                    "Duration (min)": w.duration_minutes,
+                    "Est. Waste (kWh)": w.estimated_waste_kwh,
+                    "Est. Cost (Rs.)": w.estimated_cost_inr,
+                    "Status": w.status,
+                    "Tag": "Demo" if w.is_demonstration else "Real",
+                    "Detected At": w.detected_at.strftime("%Y-%m-%d %H:%M"),
+                }
+                for w in waste_events
+            ]),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+
+# =====================================================================
+# 12. ALERTS PAGE
+# =====================================================================
+def render_alerts_page() -> None:
+    render_page_header(
+        "Alert Management Center",
+        "Search, filter, inspect, mark read, and acknowledge potential energy waste alerts stored in SQLite.",
+    )
+
+    with get_session() as db:
+        alerts = db.query(Alert).order_by(Alert.created_at.desc()).all()
+
+    c1, c2, c3 = st.columns([1.8, 1.0, 1.0])
+    with c1:
+        q = st.text_input("Search alerts (room, ID, message)", placeholder="302 or ALT-", key="al_search")
+    with c2:
+        p_filt = st.selectbox("Priority", ["All", "Critical", "High", "Warning", "Info"], key="al_prio")
+    with c3:
+        ack_filt = st.selectbox("Status", ["All", "Unacknowledged", "Acknowledged"], key="al_ack")
+
+    filtered = []
+    for a in alerts:
+        if q.strip() and q.strip().lower() not in f"{a.alert_code} {a.room_number} {a.message}".lower():
+            continue
+        if p_filt != "All" and a.priority != p_filt:
+            continue
+        if ack_filt == "Unacknowledged" and a.is_acknowledged:
+            continue
+        if ack_filt == "Acknowledged" and not a.is_acknowledged:
+            continue
+        filtered.append(a)
+
+    if not filtered:
+        st.success("No alerts match your current filters.")
+        return
+
+    for a in filtered:
+        border = "#DC2626" if a.priority in ("Critical", "High") else "#D97706"
+        demo_badge = '<span class="pill pill-blue">DEMO DATA</span>' if a.is_demonstration else ""
+        ack_badge = '<span class="pill pill-green">ACKNOWLEDGED</span>' if a.is_acknowledged else '<span class="pill pill-amber">ACTIVE / UNACK</span>'
+        read_lbl = "Read" if a.is_read else "Unread"
+        st.markdown(
+            f'<div class="shadow-card" style="border-left:4px solid {border}">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">'
+            f'<div><b style="font-size:15px">{a.alert_code} · Block {a.building_code} Room {a.room_number}</b> '
+            f'&nbsp;{status_pill(a.priority)} {ack_badge} {demo_badge}</div>'
+            f'<div style="font-size:12px;color:#64748B">{a.created_at.strftime("%Y-%m-%d %H:%M:%S")} · {read_lbl} · SMS: {status_pill(a.sms_status)}</div>'
+            f'</div>'
+            f'<div style="font-size:13px;color:#334155;margin:8px 0">{a.message}</div>'
+            f'<div style="font-size:12px;color:#64748B">'
+            f'Occupancy: <b>{a.occupancy_count}</b> · Schedule: <b>{a.timetable_status}</b> · '
+            f'Est. Load: <b>{a.estimated_load_kw:.2f} kW</b> · Duration: <b>{a.waste_duration_min:.0f} min</b> · '
+            f'Est. Potential Waste: <b>{a.estimated_waste_kwh:.2f} kWh</b>'
+            f'</div></div>',
+            unsafe_allow_html=True,
+        )
+        b1, b2, b3 = st.columns([1, 1, 2])
+        with b1:
+            if not a.is_read and st.button("Mark as Read", key=f"al_rd_{a.id}", use_container_width=True):
+                with get_session() as db:
+                    row = db.get(Alert, a.id)
+                    if row:
+                        row.is_read = True
+                st.rerun()
+        with b2:
+            if not a.is_acknowledged and st.button("Acknowledge Alert", key=f"al_ak_{a.id}", type="primary", use_container_width=True):
+                with get_session() as db:
+                    row = db.get(Alert, a.id)
+                    if row:
+                        row.is_read = True
+                        row.is_acknowledged = True
+                        row.acknowledged_by = st.session_state.current_user["username"]
+                        row.acknowledged_at = datetime.now()
+                st.rerun()
+
+
+# =====================================================================
+# 13. SHADOW MESSAGE CENTER (REAL SMS INTEGRATION)
+# =====================================================================
+def render_sms_center_page() -> None:
+    render_page_header(
+        "SHADOW Message Center — Real Mobile SMS Integration",
+        "Primary notification channel: real Indian SMS delivery, provider wallet/connection check, recipient directory, and delivery audit logs.",
+        badge_text="Primary Alert Channel",
+    )
+
+    cfg = sms_service.get_configuration_status()
+    with get_session() as db:
+        recipients = db.query(SmsRecipient).order_by(SmsRecipient.id.asc()).all()
+        logs = db.query(SmsMessageLog).order_by(SmsMessageLog.created_at.desc()).limit(50).all()
+
+    total_sent = len(logs)
+    submitted_cnt = sum(1 for l in logs if l.delivery_status in ("SUBMITTED", "DELIVERED"))
+    delivered_cnt = sum(1 for l in logs if l.delivery_status == "DELIVERED")
+    failed_cnt = sum(1 for l in logs if l.delivery_status in ("FAILED", "REJECTED", "NOT_CONFIGURED"))
+
+    # Status Cards
+    c1, c2, c3, c4 = st.columns(4, gap="medium")
+    with c1:
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Provider Status</div><div style="margin-top:8px;font-size:16px;font-weight:800">{cfg["provider"].upper()}</div><div style="margin-top:6px">{status_pill("CONNECTED" if cfg["configured"] else "NOT_CONFIGURED")}</div></div>', unsafe_allow_html=True)
+    with c2:
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Total Messages</div><div class="kpi-val">{total_sent}</div><div class="kpi-sub">Logged in SQLite</div></div>', unsafe_allow_html=True)
+    with c3:
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Submitted / Confirmed</div><div class="kpi-val" style="color:#059669">{submitted_cnt}</div><div class="kpi-sub">{delivered_cnt} carrier-confirmed</div></div>', unsafe_allow_html=True)
+    with c4:
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Failed / Unconfigured</div><div class="kpi-val" style="color:#DC2626">{failed_cnt}</div><div class="kpi-sub">Honest error tracking</div></div>', unsafe_allow_html=True)
+
+    st.info(f"**Environment Credentials Status:** {cfg['details']} — API keys are strictly read from `.env` and never stored in frontend source or committed to GitHub.")
+
+    with st.expander("💰 Indian SMS API Cost & DLT Setup Guide (Maximum Budget: ₹250) — Review Before Paying", expanded=not cfg["configured"]):
+        st.markdown(
+            "SHADOW supports **Fast2SMS (India)** and **Twilio (India/Global)** via `.env` environment variables. "
+            "**No automatic payment or recharge is performed by SHADOW.** Review actual costs & setup requirements below:"
+        )
+        st.dataframe(pd.DataFrame(get_provider_pricing_analysis()), use_container_width=True, hide_index=True)
+        st.markdown(
+            "**Quick Setup Steps (Under ₹250):**\n"
+            "1. **Option A — Fast2SMS Quick SMS (₹118 total incl. 18% GST):** Sign up on fast2sms.com → recharge ₹100 (+₹18 GST = **₹118**, well under ₹250) → enable Quick API (`route=q`) in Developer API → copy API key into `.env` as `FAST2SMS_API_KEY=...` and `SHADOW_SMS_PROVIDER=fast2sms`.\n"
+            "2. **Option B — Twilio Free Trial (₹0 cost):** Sign up on twilio.com → verify your Indian mobile number (`+91...`) via OTP in Console → copy `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` into `.env` and set `SHADOW_SMS_PROVIDER=twilio`."
+        )
+
+    tab_dispatch, tab_rec, tab_hist = st.tabs(["📤 Send & Test Real SMS", "👥 Recipient Mobile Numbers", "📜 Message History & Provider Logs"])
+
+    with tab_dispatch:
+        col_left, col_right = st.columns([1.2, 1.0], gap="medium")
+        with col_left:
+            with st.container(border=True):
+                st.markdown("#### Live Provider Actions")
+                active_recs = [r for r in recipients if r.is_active]
+                rec_choices = [f"{r.name} ({r.mobile_number})" for r in active_recs]
+                custom_num = st.text_input(
+                    "Target Indian Mobile Number (10-digit or +91XXXXXXXXXX)",
+                    value=active_recs[0].mobile_number if active_recs else os.getenv("SHADOW_DEFAULT_ALERT_MOBILE", ""),
+                    key="sms_target_num",
+                )
+                if rec_choices:
+                    sel_rec = st.selectbox("Or Quick-Select Saved Recipient", ["Use number above"] + rec_choices, key="sms_quick_rec")
+                    if sel_rec != "Use number above":
+                        custom_num = sel_rec.split("(")[-1].rstrip(")")
+
+                custom_msg = st.text_area(
+                    "Custom Test SMS Body",
+                    value="SHADOW TEST: Campus Energy Digital Twin SMS link verified.",
+                    height=90,
+                    key="sms_custom_body",
+                )
+
+                b1, b2, b3 = st.columns(3, gap="small")
+                with b1:
+                    if st.button("🔌 TEST SMS CONNECTION", use_container_width=True, key="btn_test_sms_conn"):
+                        with st.spinner("Contacting SMS provider API..."):
+                            st.session_state.last_sms_resp = sms_service.test_connection()
+                with b2:
+                    if st.button("📱 SEND TEST SMS", type="primary", use_container_width=True, key="btn_send_test_sms"):
+                        with st.spinner("Dispatching real test SMS..."):
+                            st.session_state.last_sms_resp = sms_service.send_sms(
+                                recipient_number=custom_num,
+                                message_body=custom_msg,
+                                message_type="TEST",
+                                room_number="TEST",
+                            )
+                with b3:
+                    if st.button("🚨 SEND ROOM 302 DEMO ALERT", use_container_width=True, key="btn_send_302_sms"):
+                        demo_body = format_waste_alert_sms(
+                            block_code="A",
+                            room_number="302",
+                            occupancy=0,
+                            schedule_status="No Class",
+                            estimated_load_kw=2.4,
+                            duration_min=18.0,
+                            estimated_waste_kwh=0.72,
+                        )
+                        with st.spinner("Dispatching Room 302 alert SMS..."):
+                            st.session_state.last_sms_resp = sms_service.send_sms(
+                                recipient_number=custom_num,
+                                message_body=demo_body,
+                                message_type="DEMO_ALERT",
+                                room_number="302",
+                            )
+
+        with col_right:
+            with st.container(border=True):
+                st.markdown("#### 📡 Actual Provider API Response")
+                last_resp = st.session_state.get("last_sms_resp")
+                if last_resp:
+                    if last_resp.get("ok"):
+                        st.success(f"Gateway Accepted ({last_resp.get('status') or last_resp.get('status_label')}) | ID: {last_resp.get('provider_message_id', 'N/A')}")
+                    else:
+                        st.error(f"Provider Response: {last_resp.get('status') or last_resp.get('status_label')} — {last_resp.get('error') or last_resp.get('message')}")
+                    st.json(last_resp)
+                else:
+                    st.caption("Click any SMS test button to view the authentic HTTP response from the provider.")
+
+    with tab_rec:
+        st.markdown("#### Registered SMS Alert Recipients")
+        if recipients:
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "ID": r.id,
+                        "Name": r.name,
+                        "Role": r.role,
+                        "Mobile": r.mobile_number,
+                        "Building Scope": r.building_scope,
+                        "Active": "Yes" if r.is_active else "No",
+                    }
+                    for r in recipients
+                ]),
+                use_container_width=True,
+                hide_index=True,
+            )
+        c_a, c_b = st.columns(2, gap="medium")
+        with c_a:
+            with st.form("sms_add_rec"):
+                st.markdown("##### ➕ Add SMS Recipient")
+                rn = st.text_input("Recipient Name", placeholder="Dr. S. Kumar")
+                rr = st.text_input("Role", value="Faculty Advisor")
+                rm = st.text_input("Mobile Number (+91 or 10-digit)", placeholder="+919876543210")
+                rs = st.selectbox("Building Scope", ["ALL", "A", "B", "C"])
+                if st.form_submit_button("Save Recipient", use_container_width=True):
+                    if rn.strip() and rm.strip():
+                        with get_session() as db:
+                            db.add(SmsRecipient(name=rn.strip(), role=rr.strip(), mobile_number=rm.strip(), building_scope=rs, is_active=True))
+                        st.success("Recipient saved.")
+                        st.rerun()
+        with c_b:
+            if recipients:
+                st.markdown("##### ✏️ Toggle / Remove Recipient")
+                r_opts = {f"ID {r.id}: {r.name} ({r.mobile_number})": r.id for r in recipients}
+                sel_rec_del = st.selectbox("Select Recipient", list(r_opts.keys()), key="sms_rec_manage")
+                rid_sel = r_opts[sel_rec_del]
+                b1, b2 = st.columns(2)
+                with b1:
+                    if st.button("Toggle Active", use_container_width=True, key="sms_rec_tog"):
+                        with get_session() as db:
+                            row = db.get(SmsRecipient, rid_sel)
+                            if row:
+                                row.is_active = not row.is_active
+                        st.rerun()
+                with b2:
+                    if st.button("Remove Recipient", type="primary", use_container_width=True, key="sms_rec_rm"):
+                        with get_session() as db:
+                            row = db.get(SmsRecipient, rid_sel)
+                            if row:
+                                db.delete(row)
+                        st.rerun()
+
+    with tab_hist:
+        st.markdown("#### SMS Delivery & Submission Audit History")
+        if logs:
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "ID": l.id,
+                        "Time": l.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                        "Type": l.message_type,
+                        "Room": l.room_number or "—",
+                        "Mobile": l.recipient_number,
+                        "Provider": l.provider_name,
+                        "Provider Msg ID": l.provider_message_id or "—",
+                        "Status": l.delivery_status,
+                        "Error": l.error_detail[:80] if l.error_detail else "—",
+                    }
+                    for l in logs
+                ]),
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("No SMS messages logged yet.")
+
+
+# =====================================================================
+# 14. SHUTDOWN CONTROL (DRY-RUN SIMULATION + SAFETY INTERLOCKS)
+# =====================================================================
+def render_shutdown_control_page() -> None:
+    render_page_header(
+        "Authorized Shutdown Control (Dry-Run Simulation)",
+        "Safe cyber-physical workflow: Potential waste -> Review -> Safety Check -> Countdown -> Cancellation / Dry-Run Command.",
+        badge_text="Dry-Run Mode Active",
+    )
+
+    st.warning(
+        "**SAFETY INTERLOCK ACTIVE — DRY-RUN SIMULATION MODE:** Camera detection alone never triggers physical shutdown. "
+        "No live mains electrical circuits are operated. Life-safety circuits (`C0_EMERGENCY_LIGHTS`, `C9_FIRE_ALARM`) are hard-locked."
+    )
+
+    with get_session() as db:
+        rooms = db.query(Room).order_by(Room.room_number).all()
+        reqs = db.query(ShutdownRequest).order_by(ShutdownRequest.created_at.desc()).limit(20).all()
+
+    c1, c2 = st.columns([1.1, 1.3], gap="medium")
+    with c1:
+        with st.container(border=True):
+            st.markdown("#### 🛡️ Step 1: Authorized Review & Safety Check")
+            r_nums = [r.room_number for r in rooms]
+            def_i = r_nums.index("302") if "302" in r_nums else 0
+            sel_r = st.selectbox("Select Room for Dry-Run Workflow", r_nums, index=def_i, key="shd_room")
+            rm = next(r for r in rooms if r.room_number == sel_r)
+            cd_sec = int(float(get_setting("countdown_seconds", "60")))
+
+            st.write(f"- **Current Occupancy Status:** `{rm.occupancy_status}` ({rm.last_people_count} people)")
+            st.write(f"- **Current Waste Status:** `{rm.waste_status}`")
+            st.write(f"- **Safety Countdown Window:** `{cd_sec} seconds`")
+
+            if st.button("🚀 Initiate Authorized Countdown (Dry-Run)", type="primary", use_container_width=True, key="shd_init_btn"):
+                res = shutdown_service.initiate_request(
+                    room_number=sel_r,
+                    initiator=st.session_state.current_user["username"],
+                    countdown_seconds=cd_sec,
+                )
+                if res["ok"]:
+                    st.success(f"Armed Dry-Run Request `{res['request_code']}` ({cd_sec}s countdown).")
+                    st.rerun()
+                else:
+                    st.error(res["error"])
+
+    with c2:
+        with st.container(border=True):
+            st.markdown("#### ⏱️ Step 2: Active Countdown & Cancellation Control")
+            active_reqs = [rq for rq in reqs if rq.status in ("COUNTDOWN", "PENDING")]
+            if not active_reqs:
+                st.info("No active shutdown countdowns running.")
+            else:
+                for arq in active_reqs:
+                    st.markdown(
+                        f"**{arq.request_code}** — Room **{arq.room_number}** | State: `{arq.workflow_state}` | Initiator: `{arq.initiator}`"
+                    )
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        if st.button(f"🛑 Cancel Shutdown ({arq.room_number})", key=f"shd_can_{arq.id}", use_container_width=True):
+                            shutdown_service.cancel_request(arq.id, actor=st.session_state.current_user["username"])
+                            st.success("Shutdown safely cancelled.")
+                            st.rerun()
+                    with b2:
+                        if st.button(f"⚡ Execute Dry-Run Adapter ({arq.room_number})", key=f"shd_exe_{arq.id}", type="primary", use_container_width=True):
+                            ex_res = shutdown_service.execute_dry_run(arq.id, actor=st.session_state.current_user["username"])
+                            if ex_res["ok"]:
+                                st.success(f"Dry-Run ACK Confirmed for {ex_res['request_code']} (Safety circuits remained CLOSED/ENERGIZED).")
+                                st.session_state.last_shd_ack = ex_res
+                            else:
+                                st.error(ex_res.get("error", "Execution aborted."))
+                            st.rerun()
+
+            if st.session_state.get("last_shd_ack"):
+                with st.expander("Inspect Last HMAC-SHA256 Dry-Run Packet & ACK"):
+                    st.json(st.session_state["last_shd_ack"])
+
+    st.markdown("#### 📜 Shutdown Command & Simulation History (SQLite)")
+    if reqs:
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "Request ID": r.request_code,
+                    "Room": r.room_number,
+                    "Status": r.status,
+                    "Workflow State": r.workflow_state,
+                    "Safety Passed": "Yes" if r.safety_check_passed else "No",
+                    "Dry-Run": "Yes" if r.is_dry_run else "No",
+                    "Initiator": r.initiator,
+                    "Created": r.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                }
+                for r in reqs
+            ]),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+
+# =====================================================================
+# 15. ANALYTICS AND REPORTS (DB-BACKED + CSV EXPORT)
+# =====================================================================
+def render_analytics_reports_page() -> None:
+    render_page_header(
+        "Analytics & Audit Reports",
+        "Database-backed trend analytics across buildings, rooms, occupancy, potential waste, alerts, and SMS history with CSV exports.",
+    )
+
+    with get_session() as db:
+        buildings = {b.id: b for b in db.query(Building).all()}
+        rooms = db.query(Room).order_by(Room.room_number).all()
+        r_map = {r.id: r for r in rooms}
+        waste_events = db.query(WasteEvent).order_by(WasteEvent.detected_at.asc()).all()
+        occ_events = db.query(OccupancyEvent).order_by(OccupancyEvent.detected_at.desc()).limit(200).all()
+        alerts = db.query(Alert).order_by(Alert.created_at.desc()).all()
+        sms_logs = db.query(SmsMessageLog).order_by(SmsMessageLog.created_at.desc()).all()
+        room_loads = {r.id: get_room_estimated_load(db, r.id) for r in rooms}
+
+    t_view, t_exp = st.tabs(["📊 Interactive Trend Analytics", "📥 CSV Audit Report Exports"])
+
+    with t_view:
+        c1, c2 = st.columns(2, gap="medium")
+        with c1:
+            st.markdown("##### Building-wise Estimated Connected Load (kW)")
+            b_totals = {}
+            for r in rooms:
+                bcode = buildings[r.building_id].code if r.building_id in buildings else "?"
+                b_totals[f"Block {bcode}"] = b_totals.get(f"Block {bcode}", 0.0) + room_loads[r.id][1]
+            fig_b = go.Figure(data=[go.Bar(x=list(b_totals.keys()), y=list(b_totals.values()), marker_color="#059669")])
+            fig_b.update_layout(height=300, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="Est. Load (kW)")
+            st.plotly_chart(fig_b, use_container_width=True, config={"displayModeBar": False})
+
+        with c2:
+            st.markdown("##### Room-wise Potential Waste Comparison (kWh)")
+            w_by_room = {}
+            for w in waste_events:
+                rnum = r_map[w.room_id].room_number if w.room_id in r_map else "?"
+                w_by_room[rnum] = w_by_room.get(rnum, 0.0) + w.estimated_waste_kwh
+            if w_by_room:
+                fig_w = go.Figure(data=[go.Bar(x=list(w_by_room.keys()), y=list(w_by_room.values()), marker_color="#DC2626")])
+                fig_w.update_layout(height=300, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="Est. Waste (kWh)")
+                st.plotly_chart(fig_w, use_container_width=True, config={"displayModeBar": False})
+            else:
+                st.info("No waste events logged yet for trend chart.")
+
+        st.markdown("##### Potential Waste Timeline (Daily / Cumulative)")
+        if waste_events:
+            w_df = pd.DataFrame([
+                {"Date": w.detected_at.strftime("%Y-%m-%d %H:%M"), "Est Waste (kWh)": w.estimated_waste_kwh}
+                for w in waste_events
+            ])
+            fig_t = go.Figure(data=[go.Scatter(x=w_df["Date"], y=w_df["Est Waste (kWh)"], mode="lines+markers", line=dict(color="#0F172A", width=2.5))])
+            fig_t.update_layout(height=280, paper_bgcolor="#FFFFFF", plot_bgcolor="#F8FAFC", yaxis_title="kWh")
+            st.plotly_chart(fig_t, use_container_width=True, config={"displayModeBar": False})
+
+    with t_exp:
+        rooms_df = pd.DataFrame([
+            {
+                "Room": r.room_number,
+                "Block": buildings[r.building_id].code if r.building_id in buildings else "?",
+                "Occupancy": r.occupancy_status,
+                "People": r.last_people_count,
+                "Configured Devices": room_loads[r.id][2],
+                "Est Load (kW)": room_loads[r.id][1],
+                "Waste Status": r.waste_status,
+            }
+            for r in rooms
+        ])
+        waste_df = pd.DataFrame([
+            {
+                "ID": w.id,
+                "Room": r_map[w.room_id].room_number if w.room_id in r_map else "?",
+                "Est Load (kW)": w.estimated_load_kw,
+                "Duration (min)": w.duration_minutes,
+                "Est Waste (kWh)": w.estimated_waste_kwh,
+                "Status": w.status,
+                "Timestamp": w.detected_at.isoformat(),
+            }
+            for w in waste_events
+        ])
+        sms_df = pd.DataFrame([
+            {
+                "ID": s.id,
+                "Recipient": s.recipient_number,
+                "Room": s.room_number,
+                "Type": s.message_type,
+                "Provider": s.provider_name,
+                "Msg ID": s.provider_message_id,
+                "Status": s.delivery_status,
+                "Timestamp": s.created_at.isoformat(),
+            }
+            for s in sms_logs
+        ])
+        e1, e2, e3 = st.columns(3)
+        with e1:
+            st.download_button("⬇ Export Rooms Report (CSV)", rooms_df.to_csv(index=False).encode(), "shadow_rooms_report.csv", "text/csv", use_container_width=True)
+        with e2:
+            st.download_button("⬇ Export Waste Events (CSV)", waste_df.to_csv(index=False).encode(), "shadow_waste_events.csv", "text/csv", use_container_width=True)
+        with e3:
+            st.download_button("⬇ Export SMS History (CSV)", sms_df.to_csv(index=False).encode(), "shadow_sms_history.csv", "text/csv", use_container_width=True)
+
+
+# =====================================================================
+# 17. SETTINGS & SYSTEM VERIFICATION
+# =====================================================================
+def render_settings_page() -> None:
+    render_page_header(
+        "System Settings & Verification",
+        "Campus parameters, detection thresholds, SMS cooldowns, database backups, and automated 12-point verification.",
+    )
+
+    t1, t2, t3 = st.tabs(["⚙️ Campus & Threshold Settings", "💾 Database Backup & Health", "🩺 Automated 12-Test Verification"])
+
+    with t1:
+        if not has_permission("edit_settings"):
+            st.warning("Only Admin users can modify system thresholds.")
+        with st.form("settings_form"):
+            c1, c2 = st.columns(2)
+            with c1:
+                cname = st.text_input("Campus Name", value=get_setting("campus_name", "Campus Institute of Technology"))
+                wd_th = st.number_input("Waste Duration Threshold (min)", 1, 180, int(float(get_setting("waste_duration_threshold_min", "15"))))
+                gr_pd = st.number_input("Scheduled Class Grace Period (min)", 0, 60, int(float(get_setting("grace_period_min", "5"))))
+                sms_cd = st.number_input("SMS Duplicate Suppression Cooldown (min)", 1, 180, int(float(get_setting("sms_cooldown_min", "15"))))
+            with c2:
+                tariff = st.number_input("Electricity Tariff Rate (Rs./kWh)", 1.0, 50.0, float(get_setting("tariff_rate_inr", "8.00")), step=0.5)
+                co2_f = st.number_input("CO2 Factor (kg/kWh)", 0.1, 2.0, float(get_setting("co2_kg_per_kwh", "0.82")), step=0.02)
+                cd_sec = st.number_input("Dry-Run Countdown Duration (sec)", 10, 300, int(float(get_setting("countdown_seconds", "60"))), step=5)
+                sms_prov = st.selectbox("Default SMS Provider", ["fast2sms", "twilio", "msg91"], index=["fast2sms", "twilio", "msg91"].index(get_setting("sms_provider", "fast2sms")) if get_setting("sms_provider", "fast2sms") in ["fast2sms", "twilio", "msg91"] else 0)
+            save_btn = st.form_submit_button("Save Settings", use_container_width=True)
+
+        if save_btn and has_permission("edit_settings"):
+            actor = st.session_state.current_user["username"]
+            set_setting("campus_name", cname.strip(), actor)
+            set_setting("waste_duration_threshold_min", str(wd_th), actor)
+            set_setting("grace_period_min", str(gr_pd), actor)
+            set_setting("sms_cooldown_min", str(sms_cd), actor)
+            set_setting("tariff_rate_inr", f"{tariff:.2f}", actor)
+            set_setting("co2_kg_per_kwh", f"{co2_f:.2f}", actor)
+            set_setting("countdown_seconds", str(cd_sec), actor)
+            set_setting("sms_provider", sms_prov, actor)
+            st.success("Settings persisted to SQLite database.")
+
+    with t2:
+        st.markdown("#### SQLite Persistent Storage Status")
+        if st.button("💾 Create Timestamped Database Backup", type="primary", key="db_backup_btn"):
+            bpath = create_db_backup()
+            st.success(f"Backup written to `{bpath}`")
+        st.caption("All campus buildings, floors, rooms, cameras, devices, timetables, occupancy events, waste events, alerts, SMS logs, and shutdown requests persist across restarts in `shadow_campus.db`.")
+
+    with t3:
+        st.markdown("#### Automated SHADOW End-to-End Test Suite (12 Core Checks)")
+        if st.button("▶ Run All 12 Verification Tests", type="primary", key="sett_run_tests"):
+            st.session_state.suite_res = ShadowTestSuite().run_all_tests()
+        results = st.session_state.get("suite_res")
+        if results:
+            passed = sum(1 for r in results if r["status"] == "PASS")
+            st.success(f"Verification Complete: {passed}/{len(results)} Tests Passed")
+            st.dataframe(pd.DataFrame(results), use_container_width=True, hide_index=True)
