@@ -1,7 +1,7 @@
 """
 SHADOW - Confirmed Black & Dark Navy-Blue Enterprise Theme
-Palette: Midnight Black-Navy (#040d18), Sidebar Navy (#03111e), Card Navy (#081a2e),
-Borders (#143d5d), Electric Cyan (#54d6e8 / #0879ad), Crisp Ice Text (#eaf4ff).
+Strictly enforces deep black & dark navy backgrounds across all Streamlit containers,
+expanders, tabs, dataframes, inputs, topbar, and the 5-slot sidebar.
 """
 
 from __future__ import annotations
@@ -27,31 +27,32 @@ def inject_saas_css() -> None:
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
         @keyframes navSlideDown {
-            from { opacity: 0; transform: translateY(-6px); }
+            from { opacity: 0; transform: translateY(-4px); }
             to   { opacity: 1; transform: translateY(0); }
         }
 
-        html, body, .stApp {
+        /* ── Global Black & Dark Navy Surface Enforcement ── */
+        html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
             background: radial-gradient(circle at top left, #07192d 0%, #040d18 55%, #020810 100%) !important;
             color: #eaf4ff !important;
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
         }
         [data-testid="stHeader"] {
             background: transparent !important;
-            height: 0.4rem !important;
+            height: 0.35rem !important;
         }
         #MainMenu, footer, [data-testid="stToolbar"] { display: none !important; }
         .block-container {
-            padding-top: 0.9rem !important;
+            padding-top: 0.85rem !important;
             padding-bottom: 2.2rem !important;
             padding-left: 1.8rem !important;
             padding-right: 1.8rem !important;
             max-width: 100% !important;
         }
 
-        /* ── Compact Black & Dark Navy Sidebar ── */
+        /* ── Compact Black & Dark Navy-Blue Sidebar (5 Main Expandable Slots) ── */
         section[data-testid="stSidebar"] {
-            background: linear-gradient(180deg, #03111e 0%, #020a14 100%) !important;
+            background: linear-gradient(180deg, #03111e 0%, #020912 100%) !important;
             border-right: 1px solid #0e3250 !important;
             min-width: 268px !important;
             max-width: 280px !important;
@@ -59,27 +60,48 @@ def inject_saas_css() -> None:
         section[data-testid="stSidebar"] * {
             color: #cfe3f7;
         }
-        section[data-testid="stSidebar"] .block-container {
-            padding: 0.9rem 0.75rem !important;
-        }
-
-        /* Main 5 Parent Slot Buttons */
-        section[data-testid="stSidebar"] div[data-testid="stButton"] > button {
+        section[data-testid="stSidebar"] [data-testid="stExpander"] {
             background: rgba(8, 26, 46, 0.55) !important;
-            border: 1px solid #0f3250 !important;
-            color: #dbeafe !important;
-            text-align: left !important;
-            justify-content: space-between !important;
+            border: 1px solid #103554 !important;
             border-radius: 10px !important;
-            padding: 0.54rem 0.85rem !important;
+            margin-bottom: 6px !important;
+            transition: border-color 0.2s ease, background 0.2s ease !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stExpander"]:hover {
+            border-color: #54d6e8 !important;
+            background: rgba(8, 34, 60, 0.78) !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stExpander"] summary {
+            padding: 0.52rem 0.75rem !important;
             font-size: 13.5px !important;
             font-weight: 600 !important;
-            transition: all 0.2s ease !important;
-            margin-bottom: 4px !important;
+            color: #eaf4ff !important;
+            background: transparent !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stExpander"] summary svg {
+            color: #54d6e8 !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {
+            padding: 0.15rem 0.55rem 0.55rem 0.7rem !important;
+            border-top: 1px solid #0e3250 !important;
+            animation: navSlideDown 0.22s ease both;
+        }
+        section[data-testid="stSidebar"] div[data-testid="stButton"] > button {
+            background: transparent !important;
+            border: 1px solid transparent !important;
+            color: #9fc2e2 !important;
+            text-align: left !important;
+            justify-content: flex-start !important;
+            border-radius: 8px !important;
+            padding: 0.36rem 0.65rem !important;
+            font-size: 12.8px !important;
+            font-weight: 500 !important;
+            transition: all 0.18s ease !important;
+            margin-bottom: 2px !important;
         }
         section[data-testid="stSidebar"] div[data-testid="stButton"] > button:hover {
-            background: rgba(8, 121, 173, 0.24) !important;
-            border-color: #54d6e8 !important;
+            background: rgba(84, 214, 232, 0.14) !important;
+            border-color: rgba(84, 214, 232, 0.35) !important;
             color: #FFFFFF !important;
         }
         section[data-testid="stSidebar"] div[data-testid="stButton"] > button[kind="primary"] {
@@ -87,41 +109,13 @@ def inject_saas_css() -> None:
             border-color: #54d6e8 !important;
             color: #FFFFFF !important;
             font-weight: 700 !important;
-            box-shadow: 0 4px 14px rgba(8, 121, 173, 0.42) !important;
+            box-shadow: 0 3px 12px rgba(8, 121, 173, 0.42) !important;
         }
 
-        /* Sub-menu container animation */
-        .nav-sub-wrap {
-            margin: 2px 0 8px 10px;
-            padding-left: 10px;
-            border-left: 2px solid #0e4a70;
-            animation: navSlideDown 0.22s ease both;
-        }
-        .nav-sub-wrap div[data-testid="stButton"] > button {
-            background: transparent !important;
-            border: 1px solid transparent !important;
-            font-size: 12.6px !important;
-            font-weight: 500 !important;
-            padding: 0.36rem 0.72rem !important;
-            color: #9bc0e0 !important;
-            margin-bottom: 2px !important;
-        }
-        .nav-sub-wrap div[data-testid="stButton"] > button:hover {
-            background: rgba(84, 214, 232, 0.12) !important;
-            border-color: rgba(84, 214, 232, 0.3) !important;
-            color: #FFFFFF !important;
-        }
-        .nav-sub-wrap div[data-testid="stButton"] > button[kind="primary"] {
-            background: rgba(8, 121, 173, 0.38) !important;
-            border-left: 3px solid #54d6e8 !important;
-            color: #FFFFFF !important;
-            font-weight: 700 !important;
-            box-shadow: none !important;
-        }
-
-        /* Collapse / Expand arrow toggle */
+        /* Sidebar collapse/expand arrow button */
         [data-testid="stSidebarCollapsedControl"],
-        [data-testid="collapsedControl"] {
+        [data-testid="collapsedControl"],
+        [data-testid="stSidebarCollapseButton"] {
             display: flex !important;
             visibility: visible !important;
             pointer-events: auto !important;
@@ -132,7 +126,38 @@ def inject_saas_css() -> None:
             z-index: 999999 !important;
         }
 
-        /* Dark Navy Cards */
+        /* ── Bordered Containers, Expanders & Tabs in Main Area ── */
+        .stMain [data-testid="stVerticalBlockBorderWrapper"] {
+            background: #071728 !important;
+            border: 1px solid #143d5d !important;
+            border-radius: 14px !important;
+        }
+        .stMain [data-testid="stExpander"] {
+            background: #081a2e !important;
+            border: 1px solid #143d5d !important;
+            border-radius: 12px !important;
+        }
+        .stMain [data-testid="stExpander"] summary,
+        .stMain [data-testid="stExpander"] summary * {
+            color: #eaf4ff !important;
+        }
+        .stMain [data-baseweb="tab-list"] {
+            background: #061424 !important;
+            border-radius: 10px !important;
+            padding: 4px !important;
+            border: 1px solid #143d5d !important;
+        }
+        .stMain button[role="tab"] {
+            color: #8da9c6 !important;
+            font-weight: 600 !important;
+            border-radius: 8px !important;
+        }
+        .stMain button[role="tab"][aria-selected="true"] {
+            background: #0879ad !important;
+            color: #FFFFFF !important;
+        }
+
+        /* ── Dark Navy Cards ── */
         .shadow-card {
             background: linear-gradient(145deg, #081a2e 0%, #0a2038 100%);
             border: 1px solid #143d5d;
@@ -168,7 +193,7 @@ def inject_saas_css() -> None:
             margin-top: 6px;
         }
 
-        /* Dropdown Panels (Notifications & Profile Menu matching screenshot) */
+        /* ── Popups (Notifications & Profile Menu) ── */
         .popup-panel {
             background: linear-gradient(145deg, #07182b 0%, #0a233d 100%);
             border: 1px solid #1b4d75;
@@ -194,7 +219,7 @@ def inject_saas_css() -> None:
             flex-shrink: 0;
         }
 
-        /* Status Pills */
+        /* ── Pills & Headers ── */
         .pill {
             display: inline-block;
             padding: 3px 10px;
@@ -222,7 +247,7 @@ def inject_saas_css() -> None:
             margin-bottom: 14px;
         }
 
-        /* Main Buttons (Never white) */
+        /* ── Main Buttons & Inputs ── */
         .stMain div[data-testid="stButton"] > button[kind="primary"],
         .stMain div[data-testid="stFormSubmitButton"] > button {
             background: linear-gradient(135deg, #0879ad, #0ca4d8) !important;
@@ -245,29 +270,26 @@ def inject_saas_css() -> None:
             background: #0e2c4b !important;
         }
 
-        /* Inputs dark navy styling */
         div[data-testid="stTextInput"] input,
         div[data-testid="stNumberInput"] input,
-        div[data-testid="stTextArea"] textarea {
+        div[data-testid="stTextArea"] textarea,
+        div[data-testid="stPasswordInput"] input {
             background-color: #051322 !important;
             color: #eaf4ff !important;
             border: 1px solid #143d5d !important;
             border-radius: 8px !important;
         }
-        div[data-testid="stSelectbox"] div[data-baseweb="select"] {
+        div[data-testid="stSelectbox"] div[data-baseweb="select"],
+        div[data-testid="stDateInput"] input,
+        div[data-testid="stTimeInput"] input {
             background-color: #051322 !important;
+            color: #eaf4ff !important;
             border-color: #143d5d !important;
         }
-
-        /* Top Header Card */
-        .topbar-wrap {
-            background: linear-gradient(135deg, #071728 0%, #0a2038 100%);
-            border: 1px solid #143d5d;
-            border-radius: 14px;
-            padding: 10px 16px;
-            margin-bottom: 14px;
-            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+        label, .stMarkdown p, .stMarkdown li, h1, h2, h3, h4, h5 {
+            color: #eaf4ff !important;
         }
+
         .breadcrumb-txt {
             font-size: 11.5px;
             color: #54d6e8;

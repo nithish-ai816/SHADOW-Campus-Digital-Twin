@@ -4,14 +4,13 @@ Tagline: "See the room. Understand the load. Detect the waste."
 
 Main Application Entry Point:
 - Confirmed Black & Dark Navy-Blue theme
-- Strictly 5 Main Collapsible Sidebar Slots (initially collapsed showing only the 5 slots)
-- Top Header: Left (Page Title + Breadcrumb), Centre (Search Bar), Right (Notification Bell + Profile Menu)
-- Full-stack SQLAlchemy SQLite + YOLOv8n + Real Camera + Real Indian SMS + Dry-Run Shutdown
+- Strictly 5 Main Sidebar Slots using native smooth expanders (collapsed initially showing only the 5 slots)
+- Clean Top Header: Left (Title & Breadcrumb), Centre (Search Bar), Right (Notification Bell + Profile Menu)
+- Dual Message Transferring: Mobile SMS (Fast2SMS / Twilio / MSG91) + Real Email (Gmail SMTP / Localhost 1025)
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 import streamlit as st
 
 st.set_page_config(
@@ -49,7 +48,7 @@ from shadow_ui.pages_vision import (
     render_live_camera_page,
     render_timetable_page,
 )
-from shadow_ui.theme import get_logo_b64, inject_saas_css, status_pill
+from shadow_ui.theme import get_logo_b64, inject_saas_css
 
 
 # Initialize SQLite schema and apply confirmed Black & Dark Navy-Blue theme
@@ -60,7 +59,6 @@ for key, val in [
     ("logged_in", False),
     ("current_user", None),
     ("page", "Dashboard"),
-    ("open_nav_group", None),
     ("show_notif_panel", False),
     ("show_profile_panel", False),
 ]:
@@ -75,7 +73,6 @@ if not st.session_state.logged_in or not st.session_state.current_user:
     st.stop()
 
 user = st.session_state.current_user
-cam_snap = get_camera_manager().get_snapshot()
 sms_cfg = sms_service.get_configuration_status()
 
 with get_session() as db:
@@ -117,19 +114,14 @@ NAV_STRUCTURE = [
     ),
 ]
 
-# Page-to-parent lookup for breadcrumbs
-PAGE_TO_PARENT = {"Dashboard": "Overview"}
+PAGE_TO_PARENT = {"Dashboard": "Overview", "Campus Digital Twin": "Campus Management"}
 for _grp, _ico, _subs in NAV_STRUCTURE:
     for _sub in _subs:
         PAGE_TO_PARENT[_sub] = _grp
-PAGE_TO_PARENT["Campus Digital Twin"] = "Campus Management"
 
 
 def navigate_to(target_page: str) -> None:
     st.session_state.page = target_page
-    parent = PAGE_TO_PARENT.get(target_page)
-    if parent and parent != "Overview":
-        st.session_state.open_nav_group = parent
     st.session_state.show_notif_panel = False
     st.session_state.show_profile_panel = False
 
@@ -154,35 +146,22 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
-    # Render ONLY the 5 main slots initially; sub-options render strictly when clicked
+    # Strictly 5 main expandable slots: all collapsed initially on Dashboard;
+    # sub-options reveal smoothly on arrow click, and active parent stays open.
     for idx, (grp_name, grp_icon, sub_pages) in enumerate(NAV_STRUCTURE, start=1):
-        is_expanded = st.session_state.open_nav_group == grp_name
         has_active_child = st.session_state.page in sub_pages
-        arrow_char = "⌃" if is_expanded else "⌄"
-
-        if st.button(
-            f"{grp_icon}  {idx}. {grp_name}   {arrow_char}",
-            key=f"sb_grp_{grp_name}",
-            type="primary" if (is_expanded or has_active_child) else "secondary",
-            use_container_width=True,
-        ):
-            st.session_state.open_nav_group = None if is_expanded else grp_name
-            st.rerun()
-
-        if is_expanded:
-            st.markdown('<div class="nav-sub-wrap">', unsafe_allow_html=True)
+        with st.expander(f"{grp_icon}  {idx}. {grp_name}", expanded=has_active_child):
             for sub in sub_pages:
                 is_sub_active = st.session_state.page == sub
                 badge = f" ({unread_count})" if sub == "Alerts" and unread_count > 0 else ""
                 if st.button(
-                    f"•  {sub}{badge}",
+                    f"▸  {sub}{badge}",
                     key=f"sb_sub_{sub}",
                     type="primary" if is_sub_active else "secondary",
                     use_container_width=True,
                 ):
                     navigate_to(sub)
                     st.rerun()
-            st.markdown("</div>", unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────
 # 3. TOP HEADER (Left: Title & Breadcrumb | Centre: Search | Right: Bell & Profile)
@@ -193,48 +172,51 @@ breadcrumb_str = (
     f"SHADOW / {parent_group} / {cur_page}" if parent_group != "Overview" else "SHADOW / Overview / Dashboard"
 )
 
-st.markdown('<div class="topbar-wrap">', unsafe_allow_html=True)
-hdr_left, hdr_center, hdr_bell, hdr_prof = st.columns([1.85, 1.85, 0.45, 0.85], gap="small", vertical_alignment="center")
+with st.container(border=True):
+    hdr_title, hdr_home, hdr_search, hdr_bell, hdr_prof = st.columns(
+        [1.55, 0.55, 1.75, 0.45, 0.80],
+        gap="small",
+        vertical_alignment="center",
+    )
 
-with hdr_left:
-    tl_col, home_btn_col = st.columns([2.2, 0.9], gap="small", vertical_alignment="center")
-    with tl_col:
+    with hdr_title:
         st.markdown(
             f'<div class="breadcrumb-txt">{breadcrumb_str}</div>'
             f'<div class="hdr-title-txt">{cur_page}</div>',
             unsafe_allow_html=True,
         )
-    with home_btn_col:
+
+    with hdr_home:
         if cur_page != "Dashboard":
             if st.button("⌂ Overview", key="hdr_home_btn", use_container_width=True):
                 navigate_to("Dashboard")
                 st.rerun()
+        else:
+            st.markdown('<span class="pill pill-green">LIVE TWIN</span>', unsafe_allow_html=True)
 
-with hdr_center:
-    search_q = st.text_input(
-        "Search",
-        placeholder="⌕  Search room, block, alert or section...",
-        label_visibility="collapsed",
-        key="top_global_search",
-    )
+    with hdr_search:
+        search_q = st.text_input(
+            "Search",
+            placeholder="⌕  Search room, block, alert or section...",
+            label_visibility="collapsed",
+            key="top_global_search",
+        )
 
-with hdr_bell:
-    if st.button(f"🔔 {unread_count}", key="hdr_bell_btn", use_container_width=True, help="Notifications"):
-        st.session_state.show_notif_panel = not st.session_state.show_notif_panel
-        st.session_state.show_profile_panel = False
-        st.rerun()
+    with hdr_bell:
+        if st.button(f"🔔 {unread_count}", key="hdr_bell_btn", use_container_width=True, help="Notifications"):
+            st.session_state.show_notif_panel = not st.session_state.show_notif_panel
+            st.session_state.show_profile_panel = False
+            st.rerun()
 
-with hdr_prof:
-    short_name = user["full_name"].split()[0]
-    if st.button(f"👤 {short_name} ▾", key="hdr_prof_btn", use_container_width=True, help="User Profile Menu"):
-        st.session_state.show_profile_panel = not st.session_state.show_profile_panel
-        st.session_state.show_notif_panel = False
-        st.rerun()
-
-st.markdown("</div>", unsafe_allow_html=True)
+    with hdr_prof:
+        short_name = user["full_name"].split()[0]
+        if st.button(f"👤 {short_name} ▾", key="hdr_prof_btn", use_container_width=True, help="User Profile Menu"):
+            st.session_state.show_profile_panel = not st.session_state.show_profile_panel
+            st.session_state.show_notif_panel = False
+            st.rerun()
 
 # ─────────────────────────────────────────────────────────
-# 4. TOPBAR POPUP PANELS (Notifications & User Profile) & GLOBAL SEARCH
+# 4. TOPBAR POPUP PANELS (Notifications & Profile) & GLOBAL SEARCH
 # ─────────────────────────────────────────────────────────
 if st.session_state.show_notif_panel:
     rows_html = ""
@@ -255,7 +237,7 @@ if st.session_state.show_notif_panel:
         f'<div class="popup-panel">'
         f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'
         f'<b style="font-size:14px;color:#f0f7ff">🔔 Notifications ({unread_count} unread)</b>'
-        f'<span class="pill pill-blue">SMS: {sms_cfg["provider"].upper()}</span>'
+        f'<span class="pill pill-blue">SMS ({sms_cfg["provider"].upper()}) + Email</span>'
         f'</div>{rows_html}</div>',
         unsafe_allow_html=True,
     )
@@ -265,7 +247,7 @@ if st.session_state.show_notif_panel:
             navigate_to("Alerts")
             st.rerun()
     with nb2:
-        if st.button("📱 Open Notifications (SMS) →", key="np_sms", use_container_width=True):
+        if st.button("📱📧 Open SMS & Email Center →", key="np_sms", use_container_width=True):
             navigate_to("Notifications")
             st.rerun()
     with nb3:
@@ -308,7 +290,6 @@ if st.session_state.show_profile_panel:
             log_activity(user["username"], "LOGOUT", user["username"], "User signed out", "SECURITY")
             st.session_state.logged_in = False
             st.session_state.current_user = None
-            st.session_state.open_nav_group = None
             st.rerun()
 
 if search_q.strip():
@@ -368,7 +349,7 @@ PAGE_HANDLERS = {
     "General Settings": render_settings_page,
     "User Management": render_user_management_page,
     "Shutdown Control": render_shutdown_control_page,
-    # Legacy aliases for seamless internal links
+    # Internal compatibility aliases
     "Live Camera Monitoring": render_live_camera_page,
     "SMS Message Center": render_sms_center_page,
 }

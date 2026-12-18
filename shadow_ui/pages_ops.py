@@ -16,6 +16,7 @@ import streamlit as st
 
 from shadow_core.camera_service import get_camera_manager
 from shadow_core.database import (
+    ActivityLog,
     Alert,
     Building,
     Camera,
@@ -30,6 +31,12 @@ from shadow_core.database import (
     get_session,
     get_setting,
     set_setting,
+)
+from shadow_core.email_service import (
+    is_local_receiver_online,
+    load_email_config,
+    save_email_config,
+    send_real_email,
 )
 from shadow_core.shutdown_service import shutdown_service
 from shadow_core.sms_service import (
@@ -250,178 +257,266 @@ def render_alerts_page() -> None:
 
 
 # =====================================================================
-# 13. SHADOW MESSAGE CENTER (REAL SMS INTEGRATION)
+# 13. NOTIFICATIONS & MESSAGE CENTER (TWO OPTIONS: EMAIL & MOBILE SMS)
 # =====================================================================
 def render_sms_center_page() -> None:
     render_page_header(
-        "SHADOW Message Center — Real Mobile SMS Integration",
-        "Primary notification channel: real Indian SMS delivery, provider wallet/connection check, recipient directory, and delivery audit logs.",
-        badge_text="Primary Alert Channel",
+        "Notifications & Message Transfer Center (SMS + Email)",
+        "Dual-channel alert delivery: Option 1 (Real Mobile SMS via Fast2SMS / Twilio / MSG91) & Option 2 (Real Email via Gmail SMTP / Localhost 1025).",
+        badge_text="SMS & Email Active",
     )
 
     cfg = sms_service.get_configuration_status()
+    email_cfg = load_email_config()
+    local_rx_online = is_local_receiver_online()
+
     with get_session() as db:
         recipients = db.query(SmsRecipient).order_by(SmsRecipient.id.asc()).all()
         logs = db.query(SmsMessageLog).order_by(SmsMessageLog.created_at.desc()).limit(50).all()
+        email_logs = (
+            db.query(ActivityLog)
+            .filter(ActivityLog.action_type.in_(["EMAIL_SMTP_SENT", "EMAIL_LOCAL_SENT", "EMAIL_FAILED"]))
+            .order_by(ActivityLog.created_at.desc())
+            .limit(30)
+            .all()
+        )
 
     total_sent = len(logs)
     submitted_cnt = sum(1 for l in logs if l.delivery_status in ("SUBMITTED", "DELIVERED"))
-    delivered_cnt = sum(1 for l in logs if l.delivery_status == "DELIVERED")
+    email_ok_cnt = sum(1 for e in email_logs if e.action_type in ("EMAIL_SMTP_SENT", "EMAIL_LOCAL_SENT"))
     failed_cnt = sum(1 for l in logs if l.delivery_status in ("FAILED", "REJECTED", "NOT_CONFIGURED"))
 
-    # Status Cards
+    # Top Summary Cards
     c1, c2, c3, c4 = st.columns(4, gap="medium")
     with c1:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Provider Status</div><div style="margin-top:8px;font-size:16px;font-weight:800">{cfg["provider"].upper()}</div><div style="margin-top:6px">{status_pill("CONNECTED" if cfg["configured"] else "NOT_CONFIGURED")}</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Option 1: Mobile SMS</div><div style="margin-top:8px;font-size:15px;font-weight:800">{cfg["provider"].upper()}</div><div style="margin-top:6px">{status_pill("CONNECTED" if cfg["configured"] else "NOT_CONFIGURED")}</div></div>', unsafe_allow_html=True)
     with c2:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Total Messages</div><div class="kpi-val">{total_sent}</div><div class="kpi-sub">Logged in SQLite</div></div>', unsafe_allow_html=True)
+        em_ready = bool(email_cfg.get("smtp_password") and email_cfg.get("smtp_password") != "your-app-password") or local_rx_online
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Option 2: Email Transfer</div><div style="margin-top:8px;font-size:15px;font-weight:800">{email_cfg["smtp_host"]}:{email_cfg["smtp_port"]}</div><div style="margin-top:6px">{status_pill("CONNECTED" if em_ready else "PENDING")}</div></div>', unsafe_allow_html=True)
     with c3:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Submitted / Confirmed</div><div class="kpi-val" style="color:#35d69a">{submitted_cnt}</div><div class="kpi-sub">{delivered_cnt} carrier-confirmed</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Messages Dispatched</div><div class="kpi-val" style="color:#35d69a">{submitted_cnt + email_ok_cnt}</div><div class="kpi-sub">SMS: {submitted_cnt}/{total_sent} · Email: {email_ok_cnt}</div></div>', unsafe_allow_html=True)
     with c4:
-        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Failed / Unconfigured</div><div class="kpi-val" style="color:#ff5269">{failed_cnt}</div><div class="kpi-sub">Honest error tracking</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="shadow-card"><div class="kpi-title">Localhost Receiver (1025)</div><div style="margin-top:8px;font-size:15px;font-weight:800">127.0.0.1:1025</div><div style="margin-top:6px">{status_pill("CONNECTED" if local_rx_online else "DISCONNECTED")}</div></div>', unsafe_allow_html=True)
 
-    st.info(f"**Environment Credentials Status:** {cfg['details']} — API keys are strictly read from `.env` and never stored in frontend source or committed to GitHub.")
+    # Top-level Channel Tabs: Email & SMS side-by-side
+    ch_sms, ch_email, ch_history = st.tabs([
+        "📱 Option 1: Mobile SMS Transfer",
+        "📧 Option 2: Email Transfer (Gmail SMTP & Localhost)",
+        "📜 Unified Delivery Audit History",
+    ])
 
-    with st.expander("💰 Indian SMS API Cost & DLT Setup Guide (Maximum Budget: ₹250) — Review Before Paying", expanded=not cfg["configured"]):
-        st.markdown(
-            "SHADOW supports **Fast2SMS (India)** and **Twilio (India/Global)** via `.env` environment variables. "
-            "**No automatic payment or recharge is performed by SHADOW.** Review actual costs & setup requirements below:"
-        )
-        st.dataframe(pd.DataFrame(get_provider_pricing_analysis()), use_container_width=True, hide_index=True)
-        st.markdown(
-            "**Quick Setup Steps (Under ₹250):**\n"
-            "1. **Option A — Fast2SMS Quick SMS (₹118 total incl. 18% GST):** Sign up on fast2sms.com → recharge ₹100 (+₹18 GST = **₹118**, well under ₹250) → enable Quick API (`route=q`) in Developer API → copy API key into `.env` as `FAST2SMS_API_KEY=...` and `SHADOW_SMS_PROVIDER=fast2sms`.\n"
-            "2. **Option B — Twilio Free Trial (₹0 cost):** Sign up on twilio.com → verify your Indian mobile number (`+91...`) via OTP in Console → copy `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` into `.env` and set `SHADOW_SMS_PROVIDER=twilio`."
-        )
-
-    tab_dispatch, tab_rec, tab_hist = st.tabs(["📤 Send & Test Real SMS", "👥 Recipient Mobile Numbers", "📜 Message History & Provider Logs"])
-
-    with tab_dispatch:
-        col_left, col_right = st.columns([1.2, 1.0], gap="medium")
-        with col_left:
-            with st.container(border=True):
-                st.markdown("#### Live Provider Actions")
-                active_recs = [r for r in recipients if r.is_active]
-                rec_choices = [f"{r.name} ({r.mobile_number})" for r in active_recs]
-                custom_num = st.text_input(
-                    "Target Indian Mobile Number (10-digit or +91XXXXXXXXXX)",
-                    value=active_recs[0].mobile_number if active_recs else os.getenv("SHADOW_DEFAULT_ALERT_MOBILE", ""),
-                    key="sms_target_num",
-                )
-                if rec_choices:
-                    sel_rec = st.selectbox("Or Quick-Select Saved Recipient", ["Use number above"] + rec_choices, key="sms_quick_rec")
-                    if sel_rec != "Use number above":
-                        custom_num = sel_rec.split("(")[-1].rstrip(")")
-
-                custom_msg = st.text_area(
-                    "Custom Test SMS Body",
-                    value="SHADOW TEST: Campus Energy Digital Twin SMS link verified.",
-                    height=90,
-                    key="sms_custom_body",
-                )
-
-                b1, b2, b3 = st.columns(3, gap="small")
-                with b1:
-                    if st.button("🔌 TEST SMS CONNECTION", use_container_width=True, key="btn_test_sms_conn"):
-                        with st.spinner("Contacting SMS provider API..."):
-                            st.session_state.last_sms_resp = sms_service.test_connection()
-                with b2:
-                    if st.button("📱 SEND TEST SMS", type="primary", use_container_width=True, key="btn_send_test_sms"):
-                        with st.spinner("Dispatching real test SMS..."):
-                            st.session_state.last_sms_resp = sms_service.send_sms(
-                                recipient_number=custom_num,
-                                message_body=custom_msg,
-                                message_type="TEST",
-                                room_number="TEST",
-                            )
-                with b3:
-                    if st.button("🚨 SEND ROOM 302 DEMO ALERT", use_container_width=True, key="btn_send_302_sms"):
-                        demo_body = format_waste_alert_sms(
-                            block_code="A",
-                            room_number="302",
-                            occupancy=0,
-                            schedule_status="No Class",
-                            estimated_load_kw=2.4,
-                            duration_min=18.0,
-                            estimated_waste_kwh=0.72,
-                        )
-                        with st.spinner("Dispatching Room 302 alert SMS..."):
-                            st.session_state.last_sms_resp = sms_service.send_sms(
-                                recipient_number=custom_num,
-                                message_body=demo_body,
-                                message_type="DEMO_ALERT",
-                                room_number="302",
-                            )
-
-        with col_right:
-            with st.container(border=True):
-                st.markdown("#### 📡 Actual Provider API Response")
-                last_resp = st.session_state.get("last_sms_resp")
-                if last_resp:
-                    if last_resp.get("ok"):
-                        st.success(f"Gateway Accepted ({last_resp.get('status') or last_resp.get('status_label')}) | ID: {last_resp.get('provider_message_id', 'N/A')}")
-                    else:
-                        st.error(f"Provider Response: {last_resp.get('status') or last_resp.get('status_label')} — {last_resp.get('error') or last_resp.get('message')}")
-                    st.json(last_resp)
-                else:
-                    st.caption("Click any SMS test button to view the authentic HTTP response from the provider.")
-
-    with tab_rec:
-        st.markdown("#### Registered SMS Alert Recipients")
-        if recipients:
-            st.dataframe(
-                pd.DataFrame([
-                    {
-                        "ID": r.id,
-                        "Name": r.name,
-                        "Role": r.role,
-                        "Mobile": r.mobile_number,
-                        "Building Scope": r.building_scope,
-                        "Active": "Yes" if r.is_active else "No",
-                    }
-                    for r in recipients
-                ]),
-                use_container_width=True,
-                hide_index=True,
+    # ── OPTION 1: MOBILE SMS ─────────────────────────────────────────
+    with ch_sms:
+        st.info(f"**SMS Credentials Status:** {cfg['details']} — API keys load from `.env` and are never committed to GitHub.")
+        with st.expander("💰 Indian SMS API Cost & DLT Setup Guide (Maximum Budget: ₹250) — Review Before Paying", expanded=not cfg["configured"]):
+            st.markdown(
+                "SHADOW supports **Fast2SMS (India)** and **Twilio (India/Global)** via `.env`. "
+                "**No automatic payment or recharge is performed by SHADOW.**"
             )
-        c_a, c_b = st.columns(2, gap="medium")
-        with c_a:
-            with st.form("sms_add_rec"):
-                st.markdown("##### ➕ Add SMS Recipient")
-                rn = st.text_input("Recipient Name", placeholder="Dr. S. Kumar")
-                rr = st.text_input("Role", value="Faculty Advisor")
-                rm = st.text_input("Mobile Number (+91 or 10-digit)", placeholder="+919876543210")
-                rs = st.selectbox("Building Scope", ["ALL", "A", "B", "C"])
-                if st.form_submit_button("Save Recipient", use_container_width=True):
-                    if rn.strip() and rm.strip():
-                        with get_session() as db:
-                            db.add(SmsRecipient(name=rn.strip(), role=rr.strip(), mobile_number=rm.strip(), building_scope=rs, is_active=True))
-                        st.success("Recipient saved.")
-                        st.rerun()
-        with c_b:
-            if recipients:
-                st.markdown("##### ✏️ Toggle / Remove Recipient")
-                r_opts = {f"ID {r.id}: {r.name} ({r.mobile_number})": r.id for r in recipients}
-                sel_rec_del = st.selectbox("Select Recipient", list(r_opts.keys()), key="sms_rec_manage")
-                rid_sel = r_opts[sel_rec_del]
-                b1, b2 = st.columns(2)
-                with b1:
-                    if st.button("Toggle Active", use_container_width=True, key="sms_rec_tog"):
-                        with get_session() as db:
-                            row = db.get(SmsRecipient, rid_sel)
-                            if row:
-                                row.is_active = not row.is_active
-                        st.rerun()
-                with b2:
-                    if st.button("Remove Recipient", type="primary", use_container_width=True, key="sms_rec_rm"):
-                        with get_session() as db:
-                            row = db.get(SmsRecipient, rid_sel)
-                            if row:
-                                db.delete(row)
-                        st.rerun()
+            st.dataframe(pd.DataFrame(get_provider_pricing_analysis()), use_container_width=True, hide_index=True)
 
-    with tab_hist:
-        st.markdown("#### SMS Delivery & Submission Audit History")
+        tab_dispatch, tab_rec = st.tabs(["📤 Send & Test Real SMS", "👥 Recipient Mobile Numbers"])
+        with tab_dispatch:
+            col_left, col_right = st.columns([1.2, 1.0], gap="medium")
+            with col_left:
+                with st.container(border=True):
+                    st.markdown("#### Live SMS Gateway Actions")
+                    active_recs = [r for r in recipients if r.is_active]
+                    rec_choices = [f"{r.name} ({r.mobile_number})" for r in active_recs]
+                    custom_num = st.text_input(
+                        "Target Indian Mobile Number (10-digit or +91XXXXXXXXXX)",
+                        value=active_recs[0].mobile_number if active_recs else os.getenv("SHADOW_DEFAULT_ALERT_MOBILE", ""),
+                        key="sms_target_num",
+                    )
+                    if rec_choices:
+                        sel_rec = st.selectbox("Or Quick-Select Saved Recipient", ["Use number above"] + rec_choices, key="sms_quick_rec")
+                        if sel_rec != "Use number above":
+                            custom_num = sel_rec.split("(")[-1].rstrip(")")
+
+                    custom_msg = st.text_area(
+                        "Custom Test SMS Body",
+                        value="SHADOW TEST: Campus Energy Digital Twin SMS link verified.",
+                        height=90,
+                        key="sms_custom_body",
+                    )
+
+                    b1, b2, b3 = st.columns(3, gap="small")
+                    with b1:
+                        if st.button("🔌 TEST SMS CONNECTION", use_container_width=True, key="btn_test_sms_conn"):
+                            with st.spinner("Contacting SMS provider API..."):
+                                st.session_state.last_sms_resp = sms_service.test_connection()
+                    with b2:
+                        if st.button("📱 SEND TEST SMS", type="primary", use_container_width=True, key="btn_send_test_sms"):
+                            with st.spinner("Dispatching real test SMS..."):
+                                st.session_state.last_sms_resp = sms_service.send_sms(
+                                    recipient_number=custom_num,
+                                    message_body=custom_msg,
+                                    message_type="TEST",
+                                    room_number="TEST",
+                                )
+                    with b3:
+                        if st.button("🚨 SEND ROOM 302 DEMO ALERT", use_container_width=True, key="btn_send_302_sms"):
+                            demo_body = format_waste_alert_sms(
+                                block_code="A",
+                                room_number="302",
+                                occupancy=0,
+                                schedule_status="No Class",
+                                estimated_load_kw=2.4,
+                                duration_min=18.0,
+                                estimated_waste_kwh=0.72,
+                            )
+                            with st.spinner("Dispatching Room 302 alert SMS..."):
+                                st.session_state.last_sms_resp = sms_service.send_sms(
+                                    recipient_number=custom_num,
+                                    message_body=demo_body,
+                                    message_type="DEMO_ALERT",
+                                    room_number="302",
+                                )
+
+            with col_right:
+                with st.container(border=True):
+                    st.markdown("#### 📡 Actual SMS Provider API Response")
+                    last_resp = st.session_state.get("last_sms_resp")
+                    if last_resp:
+                        if last_resp.get("ok"):
+                            st.success(f"Gateway Accepted ({last_resp.get('status') or last_resp.get('status_label')}) | ID: {last_resp.get('provider_message_id', 'N/A')}")
+                        else:
+                            st.error(f"Provider Response: {last_resp.get('status') or last_resp.get('status_label')} — {last_resp.get('error') or last_resp.get('message')}")
+                        st.json(last_resp)
+                    else:
+                        st.caption("Click any SMS button to view the real HTTP response from the provider.")
+
+        with tab_rec:
+            if recipients:
+                st.dataframe(
+                    pd.DataFrame([
+                        {
+                            "ID": r.id,
+                            "Name": r.name,
+                            "Role": r.role,
+                            "Mobile": r.mobile_number,
+                            "Building Scope": r.building_scope,
+                            "Active": "Yes" if r.is_active else "No",
+                        }
+                        for r in recipients
+                    ]),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            c_a, c_b = st.columns(2, gap="medium")
+            with c_a:
+                with st.form("sms_add_rec"):
+                    st.markdown("##### ➕ Add SMS Recipient")
+                    rn = st.text_input("Recipient Name", placeholder="Dr. S. Kumar")
+                    rr = st.text_input("Role", value="Faculty Advisor")
+                    rm = st.text_input("Mobile Number (+91 or 10-digit)", placeholder="+919876543210")
+                    rs = st.selectbox("Building Scope", ["ALL", "A", "B", "C"])
+                    if st.form_submit_button("Save Recipient", use_container_width=True):
+                        if rn.strip() and rm.strip():
+                            with get_session() as db:
+                                db.add(SmsRecipient(name=rn.strip(), role=rr.strip(), mobile_number=rm.strip(), building_scope=rs, is_active=True))
+                            st.success("Recipient saved.")
+                            st.rerun()
+            with c_b:
+                if recipients:
+                    st.markdown("##### ✏️ Toggle / Remove Recipient")
+                    r_opts = {f"ID {r.id}: {r.name} ({r.mobile_number})": r.id for r in recipients}
+                    sel_rec_del = st.selectbox("Select Recipient", list(r_opts.keys()), key="sms_rec_manage")
+                    rid_sel = r_opts[sel_rec_del]
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        if st.button("Toggle Active", use_container_width=True, key="sms_rec_tog"):
+                            with get_session() as db:
+                                row = db.get(SmsRecipient, rid_sel)
+                                if row:
+                                    row.is_active = not row.is_active
+                            st.rerun()
+                    with b2:
+                        if st.button("Remove Recipient", type="primary", use_container_width=True, key="sms_rec_rm"):
+                            with get_session() as db:
+                                row = db.get(SmsRecipient, rid_sel)
+                                if row:
+                                    db.delete(row)
+                            st.rerun()
+
+    # ── OPTION 2: EMAIL NOTIFICATION TRANSFER ─────────────────────────
+    with ch_email:
+        with st.expander("🔑 Configure Gmail / SMTP Credentials (Saved locally to .streamlit/secrets.toml)", expanded=False):
+            with st.form("email_cfg_form"):
+                eh = st.text_input("SMTP Host", value=str(email_cfg.get("smtp_host", "smtp.gmail.com")))
+                ep = st.number_input("SMTP Port (587 TLS / 465 SSL / 1025 Local)", value=int(email_cfg.get("smtp_port", 587)), step=1)
+                eu = st.text_input("SMTP / Gmail Username", value=str(email_cfg.get("smtp_username", "")), placeholder="yourname@gmail.com")
+                epw = st.text_input("16-char Google App Password", value=str(email_cfg.get("smtp_password", "")), type="password")
+                es = st.text_input("Sender Email", value=str(email_cfg.get("sender_email", "")))
+                er = st.text_input("Default Test Recipient Email", value=str(email_cfg.get("test_recipient", "")))
+                if st.form_submit_button("💾 Save Email Credentials", use_container_width=True):
+                    save_email_config(eh, int(ep), eu, epw, es or eu, er or eu)
+                    st.success("Email SMTP settings saved locally to `.streamlit/secrets.toml`.")
+                    st.rerun()
+
+        em_c1, em_c2 = st.columns([1.25, 1.0], gap="medium")
+        with em_c1:
+            with st.container(border=True):
+                st.markdown("#### ✉️ Dispatch Email Alert")
+                em_channel = st.radio(
+                    "Email Delivery Route",
+                    ["Live Gmail / SMTP Server", "Offline Localhost Receiver (127.0.0.1:1025)"],
+                    horizontal=True,
+                    key="em_route_radio",
+                )
+                em_to = st.text_input("Recipient Email Address", value=str(email_cfg.get("test_recipient", "")), placeholder="faculty@campus.edu", key="em_to_input")
+                em_sub = st.text_input("Subject", value="SHADOW ALERT — Block A Room 302 Potential Energy Waste (0.72 kWh)", key="em_sub_input")
+                em_body = st.text_area(
+                    "Message Body",
+                    value=format_waste_alert_sms("A", "302", 0, "No Class", 2.4, 18.0, 0.72),
+                    height=155,
+                    key="em_body_input",
+                )
+                if st.button("🚀 Send Email Notification Now", type="primary", use_container_width=True, key="em_send_btn"):
+                    if "Offline" in em_channel:
+                        res_em = send_real_email(
+                            smtp_host="127.0.0.1",
+                            smtp_port=1025,
+                            smtp_user="",
+                            smtp_pass="",
+                            sender=str(email_cfg.get("sender_email") or "shadow@campus.local"),
+                            recipient=em_to.strip() or "faculty@campus.local",
+                            subject=em_sub.strip(),
+                            body=em_body,
+                            actor=st.session_state.current_user["username"],
+                        )
+                    else:
+                        res_em = send_real_email(
+                            smtp_host=str(email_cfg.get("smtp_host", "smtp.gmail.com")),
+                            smtp_port=int(email_cfg.get("smtp_port", 587)),
+                            smtp_user=str(email_cfg.get("smtp_username", "")),
+                            smtp_pass=str(email_cfg.get("smtp_password", "")),
+                            sender=str(email_cfg.get("sender_email", "")),
+                            recipient=em_to.strip(),
+                            subject=em_sub.strip(),
+                            body=em_body,
+                            actor=st.session_state.current_user["username"],
+                        )
+                    st.session_state.last_email_resp = res_em
+
+        with em_c2:
+            with st.container(border=True):
+                st.markdown("#### 📬 Email Delivery Receipt & Status")
+                last_em = st.session_state.get("last_email_resp")
+                if last_em:
+                    if last_em.get("ok"):
+                        st.success(f"Email Delivered via {last_em['mode']} to {last_em['recipient']} in {last_em['latency_ms']} ms")
+                    else:
+                        st.error(f"Email Delivery Failed: {last_em.get('error')}")
+                    st.json(last_em)
+                else:
+                    st.caption("Select Gmail SMTP or Offline Localhost (1025) and click Send to view live SMTP protocol status.")
+                if not local_rx_online:
+                    st.caption("Offline testing tip: run `python local_email_receiver.py` in a second terminal to listen on `127.0.0.1:1025`.")
+
+    # ── COMBINED HISTORY ─────────────────────────────────────────────
+    with ch_history:
+        st.markdown("#### 📱 Mobile SMS Audit History")
         if logs:
             st.dataframe(
                 pd.DataFrame([
@@ -443,6 +538,26 @@ def render_sms_center_page() -> None:
             )
         else:
             st.info("No SMS messages logged yet.")
+
+        st.markdown("#### 📧 Email Transfer Audit History")
+        if email_logs:
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "ID": e.id,
+                        "Time": e.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+                        "Action": e.action_type,
+                        "Recipient": e.target_entity,
+                        "Detail": e.detail,
+                        "Level": e.level,
+                    }
+                    for e in email_logs
+                ]),
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.info("No email notifications logged yet.")
 
 
 # =====================================================================

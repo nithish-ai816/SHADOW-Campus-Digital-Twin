@@ -12,6 +12,8 @@ __pycache__/
 
 # Local Database & Backups (Do not commit sensitive local records)
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 backups/

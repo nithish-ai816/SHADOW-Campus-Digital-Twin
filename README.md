@@ -20,15 +20,15 @@ SHADOW is a full-stack, AI-powered campus energy monitoring and cyber-physical d
    - Inventory load estimation: $P_{\text{est}} = \sum (n_i \times p_i)$ in Watts and kW (explicitly labeled as an **inventory-based estimate**, never a physically measured meter value).
    - Potential energy waste formula: $E_{\text{waste}} \approx P_{\text{est}} \times T_{\text{hours}}$.
    - Evaluates room occupancy against real-time local timetables, applies scheduled grace periods, prevents duplicate alert spam, and tracks waste events continuously.
-4. **Real Indian Mobile SMS Integration (`shadow_core/sms_service.py`):**
-   - Primary alert channel supporting **Fast2SMS (India)**, **Twilio (India/Global)**, and **MSG91** via `.env` environment variables.
-   - Dedicated **SHADOW Message Center** with `TEST SMS CONNECTION`, `SEND TEST SMS`, `SEND ROOM 302 DEMO ALERT`, real HTTP API response display, delivery logs, and duplicate cooldown suppression.
-   - Never fabricates SMS success when credentials are missing or gateway submission fails.
+4. **Dual Message Transfer Center: Mobile SMS & Real Email (`shadow_core/sms_service.py`, `shadow_core/email_service.py`):**
+   - **Mobile SMS Transfer** supporting **Fast2SMS (India)**, **Twilio (India/Global)**, and **MSG91** via `.env` environment variables, plus `TEST SMS CONNECTION`, `SEND TEST SMS`, `SEND ROOM 302 DEMO ALERT`, real HTTP API response display, delivery logs, and duplicate cooldown suppression.
+   - **Real Email Transfer** supporting **Gmail SMTP (TLS `:587` / SSL `:465`)** and **Offline Localhost SMTP (`127.0.0.1:1025`)** with persistent audit history inside `Notifications`.
+   - Never fabricates SMS or Email delivery success when credentials are missing or gateway submission fails.
 5. **Authorized Dry-Run Shutdown Control (`shadow_core/shutdown_service.py`, `device_integration.py`):**
    - Camera detection alone never triggers electrical switching.
    - Enforces safety verification, 60-second countdown, manual override cancellation, HMAC-SHA256 payload signing, and hard-locked life-safety circuits (`C0_EMERGENCY_LIGHTS`, `C9_FIRE_ALARM`) in dry-run simulation mode.
-6. **17-Page Enterprise SaaS Interface (`app_shadow_ai.py`, `shadow_ui/`):**
-   - Login (PBKDF2-HMAC-SHA256 salted password hashing), Dashboard (8 KPI cards + trend charts), Campus Digital Twin, Building/Floor/Room Management, Live Camera Monitoring, AI Occupancy Detection, Timetable Management, Device Inventory, Energy-Waste Detection, Alerts, SMS Message Center, Shutdown Control, Analytics & Reports (CSV export), User Management (RBAC), and Settings.
+6. **Black & Dark Navy-Blue Enterprise Interface (`app_shadow_ai.py`, `shadow_ui/`):**
+   - Compact **5-slot collapsible left sidebar** (`Campus Management ⌄`, `Monitoring ⌄`, `Energy Management ⌄`, `Time & Alerts ⌄`, `Settings ⌄`), **Top Header** (Breadcrumb & Overview return, Global Search, Notification Bell, User Profile menu), PBKDF2-HMAC-SHA256 Login with `Add New User` self-registration, and 17 operational views plus Campus Digital Twin.
 
 ---
 
@@ -52,13 +52,14 @@ NEW_SHADOW/
 │   ├── camera_service.py         # Non-blocking background live webcam + YOLO service
 │   ├── waste_engine_db.py        # Section 11 timetable & duration waste engine
 │   ├── sms_service.py            # Fast2SMS / Twilio / MSG91 real SMS integration
+│   ├── email_service.py          # Gmail SMTP & Offline Localhost:1025 Email transfer
 │   └── shutdown_service.py       # Authorized dry-run shutdown & safety interlocks
 └── shadow_ui/
-    ├── theme.py                  # Emerald + Deep Navy + White SaaS CSS & Lucide SVGs
-    ├── auth_pages.py             # Login & Role-Based User Management pages
+    ├── theme.py                  # Black & Dark Navy-Blue SaaS CSS & Lucide SVGs
+    ├── auth_pages.py             # Login, Add New User, Change Password & User RBAC
     ├── pages_campus.py           # Dashboard, Digital Twin, Building/Floor/Room CRUD
     ├── pages_vision.py           # Live Camera, AI Occupancy, Timetable, Device Inventory
-    └── pages_ops.py              # Waste Detection, Alerts, SMS Center, Shutdown, Analytics, Settings
+    └── pages_ops.py              # Waste/Energy Views, Alerts, SMS+Email Center, Shutdown, Settings
 ```
 
 ---
@@ -104,13 +105,13 @@ Open **`http://localhost:8501`** in your browser.
 
 1. **DEMO 1 — Login:** Sign in securely with your admin credentials from `.env` or `.shadow_init_admin.txt`.
 2. **DEMO 2 — Dashboard:** Inspect the 8 KPI cards, building status, room load chart, live camera & SMS status.
-3. **DEMO 3 — Campus Digital Twin:** Navigate `Block A → Floor 3 → Room 302` (`[Demonstration Data]`: 8 configured devices, 2.4 kW est. load).
-4. **DEMO 4–6 — Live Camera & YOLO:** Open **Live Camera Monitoring**, select Room `302`, choose **Real Laptop / USB Webcam**, and click **`▶ Start Camera`** to stream live video with real **YOLOv8n** `person` bounding boxes and occupancy updates saved to SQLite.
-5. **DEMO 7–8 — Timetable & Devices:** Show `No Class` schedule in **Timetable Management** and `2.4 kW` across 8 devices in **Device Inventory**.
-6. **DEMO 9–10 — Waste Detection & Alerts:** In **Energy-Waste Detection**, run Room `302` (`18 min` → `0.72 kWh` estimated waste) and inspect the generated alert in **Alerts**.
-7. **DEMO 11–12 — Real Mobile SMS:** Open **SMS Message Center**, run **`🔌 TEST SMS CONNECTION`**, then **`🚨 SEND ROOM 302 DEMO ALERT`** to deliver a real SMS to the configured mobile phone and inspect the provider ID & history log.
-8. **DEMO 13 — Dry-Run Shutdown:** Open **Shutdown Control**, verify safety checks, initiate the 60s countdown, demonstrate cancellation or dry-run execution.
-9. **DEMO 14 — Analytics & Reports:** View building/room comparison charts and export CSV audit reports.
+3. **DEMO 3 — Campus Digital Twin:** Navigate `Campus Management ⌄ → Building Management → Campus Digital Twin` and inspect `Block A → Floor 3 → Room 302` (`[Demonstration Data]`: 8 configured devices, 2.4 kW est. load).
+4. **DEMO 4–6 — Live Camera & YOLO:** Open **`Monitoring ⌄ → Live Monitoring`**, select Room `302`, choose **Real Laptop / USB Webcam**, and click **`▶ Start Camera`** to stream live video with real **YOLOv8n** `person` bounding boxes and occupancy updates saved to SQLite.
+5. **DEMO 7–8 — Timetable & Devices:** Show `No Class` schedule in **`Time & Alerts ⌄ → Timetable Management`** and `2.4 kW` across 8 devices in **`Monitoring ⌄ → Device Inventory`**.
+6. **DEMO 9–10 — Waste Detection & Alerts:** In **`Energy Management ⌄ → Energy Monitoring`**, run Room `302` (`18 min` → `0.72 kWh` estimated waste) and inspect the generated alert in **`Time & Alerts ⌄ → Alerts`**.
+7. **DEMO 11–12 — Real Mobile SMS & Email:** Open **`Time & Alerts ⌄ → Notifications`**, test **Mobile SMS** (`TEST SMS CONNECTION`, `SEND ROOM 302 DEMO ALERT`) or **Email Transfer** (`Gmail SMTP :587` / `Localhost :1025`), and inspect provider response + delivery history.
+8. **DEMO 13 — Dry-Run Shutdown:** Open **`Settings ⌄ → Shutdown Control`**, verify safety checks, initiate the 60s countdown, demonstrate cancellation or dry-run execution.
+9. **DEMO 14 — Analytics & Reports:** View trends and CSV audit exports under **`Energy Management ⌄ → Energy Analysis / Energy Reports / Energy Score`**.
 
 ---
 
